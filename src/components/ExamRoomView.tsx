@@ -564,11 +564,11 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
               )}
             </div>
 
-            {/* Main Question Illustration (Crisp 2K - Click to Zoom) */}
+            {/* Main Question Illustration (Crisp HD - Click to Zoom) */}
             {currentQ.mainImage && (
               <div className="bg-[#FFFDF7] border-2 border-emerald-100 rounded-3xl p-4 sm:p-5 flex flex-col items-center gap-2">
                 <div
-                  onClick={() => onZoomImage(currentQ.mainImage!, `Hình minh họa Câu ${currentIdx + 1} (Chất lượng 2K)`)}
+                  onClick={() => onZoomImage(currentQ.mainImage!, `Hình minh họa Câu ${currentIdx + 1} (Chất lượng HD)`)}
                   className="relative group cursor-zoom-in w-full flex justify-center"
                 >
                   <img
@@ -579,7 +579,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
                   />
                   <span className="absolute bottom-3 right-3 bg-slate-900/80 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 opacity-90 group-hover:opacity-100 shadow-sm">
                     <ZoomIn className="w-3.5 h-3.5" />
-                    <span>Phóng to 2K</span>
+                    <span>Phóng to HD</span>
                   </span>
                 </div>
               </div>

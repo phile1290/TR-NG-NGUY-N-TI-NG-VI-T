@@ -349,7 +349,7 @@ export const ResultReviewView: React.FC<ResultReviewViewProps> = ({
 
                   {q.mainImage && (
                     <div
-                      onClick={() => onZoomImage(q.mainImage!, `Minh họa Câu ${displayNumber} (Chất lượng 2K)`)}
+                      onClick={() => onZoomImage(q.mainImage!, `Minh họa Câu ${displayNumber} (Chất lượng HD)`)}
                       className="relative group bg-slate-50 rounded-2xl border border-slate-200 p-3 inline-flex justify-center cursor-zoom-in"
                     >
                       <img
@@ -360,7 +360,7 @@ export const ResultReviewView: React.FC<ResultReviewViewProps> = ({
                       />
                       <span className="absolute bottom-4 right-4 bg-slate-900/75 text-white text-xs font-bold px-2.5 py-1 rounded-xl flex items-center gap-1 opacity-85 group-hover:opacity-100">
                         <ZoomIn className="w-3.5 h-3.5" />
-                        <span>Phóng to 2K</span>
+                        <span>Phóng to HD</span>
                       </span>
                     </div>
                   )}
@@ -446,7 +446,7 @@ export const ResultReviewView: React.FC<ResultReviewViewProps> = ({
                                 src={opt.image}
                                 alt={opt.label || opt.id}
                                 referrerPolicy="no-referrer"
-                                onClick={() => onZoomImage(opt.image!, `Đáp án ${opt.id} (2K)`)}
+                                onClick={() => onZoomImage(opt.image!, `Đáp án ${opt.id} (HD)`)}
                                 className="h-36 sm:h-40 object-contain mx-auto rounded-xl bg-white p-1.5 border border-slate-200 cursor-zoom-in"
                               />
                             )}

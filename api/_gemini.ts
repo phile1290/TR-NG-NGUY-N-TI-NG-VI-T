@@ -1,11 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
-export const MODEL_CHAIN = [
-  'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
-];
-
-export const PRIMARY_MODEL = MODEL_CHAIN[0];
+export const GEMINI_MODEL = 'gemini-3-flash-preview';
+export const PRIMARY_MODEL = GEMINI_MODEL;
 
 export function resolveApiKey(headerKey?: string | string[] | null): string {
   const fromHeader = Array.isArray(headerKey) ? headerKey[0] : headerKey;
@@ -41,69 +37,66 @@ export async function callGeminiWithRetry(params: {
   let lastError: any = null;
   let sawQuotaError = false;
 
-  for (const modelToUse of MODEL_CHAIN) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const useHighThinking =
-          Boolean(params.highThinking) && modelToUse === 'gemini-4-hydrogen';
-        const response = await ai.models.generateContent({
-          model: modelToUse,
-          contents: params.contents,
-          config: {
-            ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
-            ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
-            ...(useHighThinking
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } }
-              : {}),
-          },
-        });
-        return { text: response.text ?? '', modelUsed: modelToUse };
-      } catch (err: any) {
-        lastError = err;
-        const errMsg = String(err?.message || err || '');
-        const status = err?.status || err?.code;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: params.contents,
+        config: {
+          ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
+          ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
+          ...(params.highThinking
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } }
+            : {}),
+        },
+      });
+      return { text: response.text ?? '', modelUsed: GEMINI_MODEL };
+    } catch (err: any) {
+      lastError = err;
+      const errMsg = String(err?.message || err || '');
+      const status = err?.status || err?.code;
 
-        // Invalid API key or forbidden -> stop immediately
-        if (
-          status === 401 ||
-          status === 403 ||
-          errMsg.includes('API_KEY_INVALID') ||
-          errMsg.includes('PERMISSION_DENIED')
-        ) {
-          throw new Error(
-            'Gemini API Key không hợp lệ hoặc chưa có quyền truy cập. Vui lòng kiểm tra lại trong phần Cài đặt (⚙️).'
-          );
-        }
+      // Invalid API key or forbidden -> stop immediately
+      if (
+        status === 401 ||
+        status === 403 ||
+        errMsg.includes('API_KEY_INVALID') ||
+        errMsg.includes('PERMISSION_DENIED')
+      ) {
+        throw new Error(
+          'Gemini API Key không hợp lệ hoặc chưa có quyền truy cập. Vui lòng kiểm tra lại trong phần Cài đặt (⚙️).'
+        );
+      }
 
-        // Model not found -> immediately move to next model in chain
-        if (status === 404 || errMsg.includes('NOT_FOUND') || errMsg.includes('not found')) {
-          break;
+      // Rate limit / Quota (429): if daily quota is exhausted stop early; if temporary RPM limit, wait briefly and retry once
+      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('quota')) {
+        sawQuotaError = true;
+        const isDailyLimit = /PerDay|daily|day/i.test(errMsg);
+        if (!isDailyLimit && attempt < 2) {
+          const waitMs = (attempt + 1) * 2500 + Math.floor(Math.random() * 400);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
         }
+        break;
+      }
 
-        // Quota exceeded (429) -> immediately fall back to next model with available quota
-        if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('quota')) {
-          sawQuotaError = true;
-          break;
-        }
-
-        // Transient network / 5xx error -> exponential backoff retry once before switching
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 900 + Math.floor(Math.random() * 300)));
-        }
+      // Transient network / 5xx error -> exponential backoff retry
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1000 + Math.floor(Math.random() * 300)));
       }
     }
   }
 
   if (sawQuotaError) {
     throw new Error(
-      'Gemini API Key hiện tại đã hết lượt miễn phí trong ngày (Quota 429). Vui lòng bấm biểu tượng Bánh răng (⚙️ Cài đặt) để nhập Gemini API Key khác của bạn.'
+      `Gemini API Key hiện tại đang chạm giới hạn lượt gọi (Quota 429) trên model ${GEMINI_MODEL}. Vui lòng đợi 1 phút rồi thử lại hoặc đổi Gemini API Key khác trong Cài đặt (⚙️).`
     );
   }
 
   throw new Error(
     typeof lastError?.message === 'string' && !lastError.message.startsWith('{')
       ? lastError.message
-      : 'Không thể kết nối tới dịch vụ Gemini AI lúc này. Vui lòng thử lại sau giây lát hoặc kiểm tra API Key trong Cài đặt (⚙️).'
+      : `Không thể kết nối tới model ${GEMINI_MODEL} lúc này. Vui lòng thử lại sau giây lát hoặc kiểm tra API Key trong Cài đặt (⚙️).`
   );
 }
 

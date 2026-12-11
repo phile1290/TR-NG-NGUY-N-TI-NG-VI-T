@@ -7,9 +7,9 @@ declare global {
 }
 
 /**
- * Renders all pages of a PDF file at ultra-sharp 2K+ resolution (scale: 3.5, targeting >= 2560px
- * and safely capped at 4096px max canvas dimension) to preserve every Vietnamese diacritic
- * and tiny visual detail inside illustrations without loss.
+ * Renders all pages of a PDF file at crisp HD resolution (targeting >= 1280px long edge,
+ * capped at 1920px) to preserve every Vietnamese diacritic and visual detail while
+ * keeping Gemini Vision token usage and browser storage fast and lightweight.
  */
 export async function renderPdfToHighResPages(
   file: File,
@@ -35,10 +35,10 @@ export async function renderPdfToHighResPages(
     const baseViewport = page.getViewport({ scale: 1 });
     const maxDim = Math.max(baseViewport.width, baseViewport.height);
 
-    // Ensure at least 2K (2560px) resolution on the long edge, up to 4096px safe canvas cap
-    let targetScale = Math.max(3.5, 2560 / maxDim);
-    if (maxDim * targetScale > 4096) {
-      targetScale = 4096 / maxDim;
+    // Target crisp HD resolution (1280px - 1920px on the long edge)
+    let targetScale = Math.max(2.0, 1280 / maxDim);
+    if (maxDim * targetScale > 1920) {
+      targetScale = 1920 / maxDim;
     }
 
     const viewport = page.getViewport({ scale: targetScale });
@@ -53,7 +53,7 @@ export async function renderPdfToHighResPages(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     await page.render({ canvasContext: ctx, viewport }).promise;
-    pageDataUrls.push(canvas.toDataURL('image/jpeg', 0.96));
+    pageDataUrls.push(canvas.toDataURL('image/jpeg', 0.9));
   }
 
   return pageDataUrls;
@@ -72,23 +72,23 @@ export function readImageFileToDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Smart compression before sending to Gemini Vision API (maxWidth: 1800px, JPEG 0.90).
- * Keeps payload comfortably under Vercel's 4.5MB serverless body limit (< 2.0MB base64)
- * while maintaining ultra-sharp Vietnamese diacritics and illustration clarity.
+ * Smart HD compression before sending to Gemini Vision API (maxWidth: 1280px, JPEG 0.85).
+ * Optimizes token consumption and Gemini API quota while preserving crisp Vietnamese diacritics.
  */
 export function compressImageForVisionAPI(
   dataUrl: string,
-  maxWidth = 1800,
-  quality = 0.9
+  maxWidth = 1280,
+  quality = 0.85
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       let targetW = img.width;
       let targetH = img.height;
-      if (targetW > maxWidth) {
-        const ratio = maxWidth / targetW;
-        targetW = maxWidth;
+      const longEdge = Math.max(targetW, targetH);
+      if (longEdge > maxWidth) {
+        const ratio = maxWidth / longEdge;
+        targetW = Math.round(targetW * ratio);
         targetH = Math.round(targetH * ratio);
       }
       const canvas = document.createElement('canvas');
@@ -106,23 +106,9 @@ export function compressImageForVisionAPI(
       ctx.drawImage(img, 0, 0, targetW, targetH);
 
       let out = canvas.toDataURL('image/jpeg', quality);
-      // Adaptive safety cap for Vercel Serverless 4.5MB payload limit
-      if (out.length > 2_000_000) {
-        out = canvas.toDataURL('image/jpeg', 0.82);
-      }
-      if (out.length > 2_600_000) {
-        const shrinkCanvas = document.createElement('canvas');
-        shrinkCanvas.width = Math.round(targetW * 0.8);
-        shrinkCanvas.height = Math.round(targetH * 0.8);
-        const sCtx = shrinkCanvas.getContext('2d');
-        if (sCtx) {
-          sCtx.imageSmoothingEnabled = true;
-          sCtx.imageSmoothingQuality = 'high';
-          sCtx.fillStyle = '#FFFFFF';
-          sCtx.fillRect(0, 0, shrinkCanvas.width, shrinkCanvas.height);
-          sCtx.drawImage(canvas, 0, 0, shrinkCanvas.width, shrinkCanvas.height);
-          out = shrinkCanvas.toDataURL('image/jpeg', 0.84);
-        }
+      // Keep payload light to minimize Gemini API quota & stay well under Vercel 4.5MB limit
+      if (out.length > 1_200_000) {
+        out = canvas.toDataURL('image/jpeg', 0.78);
       }
       resolve(out);
     };
@@ -175,22 +161,26 @@ function applyCrispUnsharpMask(canvas: HTMLCanvasElement, amount = 0.32): HTMLCa
 }
 
 /**
- * Enhances a cropped illustration canvas up to crisp 2K quality (preserving exact aspect ratio,
- * high-quality bicubic interpolation + subtle Unsharp Mask sharpening).
+ * Enhances a cropped illustration canvas to crisp HD quality (preserving exact aspect ratio,
+ * high-quality bicubic interpolation + subtle Unsharp Mask sharpening, capped cleanly at HD).
  */
-export function enhanceCroppedCanvasTo2K(
+export function enhanceCroppedCanvasToHD(
   sourceCanvas: HTMLCanvasElement,
-  targetLongEdge = 1920
+  targetLongEdge = 1280
 ): HTMLCanvasElement {
   const { width, height } = sourceCanvas;
   const longEdge = Math.max(width, height);
   if (longEdge < 20) return sourceCanvas;
 
-  // Upscale smaller screenshot crops smoothly up to 2K target (max 2.6x to stay crisp & artifact-free)
-  const scaleFactor =
-    longEdge < targetLongEdge ? Math.min(2.6, targetLongEdge / longEdge) : 1;
+  // Downscale if larger than HD target, or gently upscale small crops up to HD target (max 2.0x)
+  let scaleFactor = 1;
+  if (longEdge > targetLongEdge) {
+    scaleFactor = targetLongEdge / longEdge;
+  } else if (longEdge < targetLongEdge) {
+    scaleFactor = Math.min(2.0, targetLongEdge / longEdge);
+  }
 
-  if (scaleFactor <= 1.05) {
+  if (Math.abs(scaleFactor - 1) <= 0.05) {
     return applyCrispUnsharpMask(sourceCanvas, 0.2);
   }
 
@@ -206,7 +196,7 @@ export function enhanceCroppedCanvasTo2K(
   ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
   ctx.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
 
-  return applyCrispUnsharpMask(outCanvas, 0.32);
+  return applyCrispUnsharpMask(outCanvas, scaleFactor > 1 ? 0.28 : 0.18);
 }
 
 /**
@@ -276,13 +266,13 @@ export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 
 
 /**
  * Crops a normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 scale)
- * directly from the 2K+ high-res page image with a protective +10 unit (1%) margin
- * so zero edge details are ever lost, trims pure white margins, and enhances to crisp 2K PNG.
+ * directly from the HD page image with a protective +10 unit (1%) margin
+ * so zero edge details are ever lost, trims pure white margins, and enhances to crisp HD JPEG.
  */
 export function cropNormalizedBoxFromPage(
   pageDataUrl: string,
   box?: BoundingBox | null,
-  target2KLongEdge = 1600
+  targetHDLongEdge = 1280
 ): Promise<string | undefined> {
   if (!box || !Array.isArray(box) || box.length !== 4) {
     return Promise.resolve(undefined);
@@ -347,9 +337,9 @@ export function cropNormalizedBoxFromPage(
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
 
       const trimmedCanvas = trimCanvasWhitespace(rawCanvas, 10);
-      const enhanced2KCanvas = enhanceCroppedCanvasTo2K(trimmedCanvas, target2KLongEdge);
-      // Export as lossless PNG so zero JPEG smudge degrades fine details or hidden letters
-      resolve(enhanced2KCanvas.toDataURL('image/png'));
+      const enhancedHDCanvas = enhanceCroppedCanvasToHD(trimmedCanvas, targetHDLongEdge);
+      // Export as high-quality HD JPEG (0.92) for crisp visuals with dramatically lighter quota & storage footprint
+      resolve(enhancedHDCanvas.toDataURL('image/jpeg', 0.92));
     };
     img.onerror = () => resolve(undefined);
     img.src = pageDataUrl;
@@ -357,8 +347,8 @@ export function cropNormalizedBoxFromPage(
 }
 
 /**
- * Crops all bounding boxes of a question (mainImageBox at 2K 1920px, option/pair/order imageBoxes at 1152px)
- * directly from its corresponding 2K+ high-resolution PDF page.
+ * Crops all bounding boxes of a question (mainImageBox at HD 1280px, option/pair/order imageBoxes at 720px)
+ * directly from its corresponding HD PDF page.
  */
 export async function hydrateQuestionImagesFromPage(
   rawQ: any,
@@ -367,14 +357,14 @@ export async function hydrateQuestionImagesFromPage(
   fallbackIndex: number
 ): Promise<Question> {
   const mainBox = rawQ.mainImageBox || rawQ.box_2d || null;
-  const mainImage = await cropNormalizedBoxFromPage(pageDataUrl, mainBox, 1920);
+  const mainImage = await cropNormalizedBoxFromPage(pageDataUrl, mainBox, 1280);
 
   let options: QuestionOption[] | undefined;
   if (Array.isArray(rawQ.options) && rawQ.options.length > 0) {
     options = await Promise.all(
       rawQ.options.map(async (opt: any, idx: number) => {
         const optBox = opt.imageBox || opt.box_2d || null;
-        const optImg = await cropNormalizedBoxFromPage(pageDataUrl, optBox, 1152);
+        const optImg = await cropNormalizedBoxFromPage(pageDataUrl, optBox, 720);
         const letter = opt.id || String.fromCharCode(65 + idx);
         return {
           id: letter,
@@ -391,8 +381,8 @@ export async function hydrateQuestionImagesFromPage(
   if (Array.isArray(rawQ.pairs) && rawQ.pairs.length > 0) {
     pairs = await Promise.all(
       rawQ.pairs.map(async (p: any, idx: number) => {
-        const leftImage = await cropNormalizedBoxFromPage(pageDataUrl, p.leftBox, 1152);
-        const rightImage = await cropNormalizedBoxFromPage(pageDataUrl, p.rightBox, 1152);
+        const leftImage = await cropNormalizedBoxFromPage(pageDataUrl, p.leftBox, 720);
+        const rightImage = await cropNormalizedBoxFromPage(pageDataUrl, p.rightBox, 720);
         return {
           id: p.id || `pair_${idx + 1}`,
           leftText: typeof p.leftText === 'string' ? p.leftText : '',
@@ -413,7 +403,7 @@ export async function hydrateQuestionImagesFromPage(
     orderItems = await Promise.all(
       rawQ.orderItems.map(async (item: any, idx: number) => {
         const itemBox = item.imageBox || item.box_2d || null;
-        const itemImg = await cropNormalizedBoxFromPage(pageDataUrl, itemBox, 1152);
+        const itemImg = await cropNormalizedBoxFromPage(pageDataUrl, itemBox, 720);
         return {
           id: item.id || `ord_${idx + 1}`,
           text: typeof item.text === 'string' ? item.text : '',

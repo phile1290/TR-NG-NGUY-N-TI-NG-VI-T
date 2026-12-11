@@ -27,12 +27,12 @@ import { StudioView } from './components/StudioView';
 import { ExamSet, Question, UserAnswersMap } from './types';
 import {
   buildApiHeaders,
-  createSampleExamSet,
   deleteExamFromDB,
   evaluateQuestionAnswer,
   exportExamToJsonFile,
   getAllExamsFromDB,
   getSavedGeminiApiKey,
+  purgeLegacySampleExamsFromDB,
   saveExamToDB,
   saveGeminiApiKey,
 } from './utils/dbAndSampleExam';
@@ -107,24 +107,17 @@ export default function App() {
     }, 4500);
   };
 
-  // Load saved exams + saved Gemini API Key from IndexedDB on startup
+  // Load saved exams + saved Gemini API Key from IndexedDB on startup (and purge any legacy sample exam)
   useEffect(() => {
     async function initDB() {
       setIsLoadingDB(true);
       try {
-        const [savedKey, listInit] = await Promise.all([
+        await purgeLegacySampleExamsFromDB();
+        const [savedKey, list] = await Promise.all([
           getSavedGeminiApiKey(),
           getAllExamsFromDB(),
         ]);
         setGeminiApiKey(savedKey);
-
-        let list = listInit;
-        const hasSample = list.some((e) => e.id === 'sample_trang_nguyen_v1');
-        if (list.length === 0 || !hasSample) {
-          const sample = createSampleExamSet();
-          await saveExamToDB(sample);
-          list = await getAllExamsFromDB();
-        }
         setExams(list);
       } catch (err) {
         console.error('Failed to initialize IndexedDB:', err);
@@ -170,7 +163,7 @@ export default function App() {
 
     setIsScanning(true);
     setScanProgress(5);
-    setScanStageText('Đang khởi tạo bộ kết xuất PDF 2K siêu nét (không bỏ sót chi tiết)...');
+    setScanStageText('Đang khởi tạo bộ kết xuất PDF chuẩn HD sắc nét (tối ưu quota)...');
 
     try {
       let highResPages: string[] = [];
@@ -179,7 +172,7 @@ export default function App() {
 
       if (files.length === 1 && firstFile.name.toLowerCase().endsWith('.pdf')) {
         highResPages = await renderPdfToHighResPages(firstFile, (curr, total) => {
-          setScanStageText(`Đang kết xuất trang PDF ${curr}/${total} ở độ phân giải 2K sắc nét...`);
+          setScanStageText(`Đang kết xuất trang PDF ${curr}/${total} ở độ phân giải HD sắc nét...`);
           setScanProgress(Math.round((curr / total) * 20));
         });
       } else {
@@ -203,18 +196,18 @@ export default function App() {
 
       const apiHeaders = buildApiHeaders(geminiApiKey);
 
-      // Phase 2: Page-by-page Gemini Vision OCR + 2K Precision Bounding Box Cropping from High-Res Pages
+      // Phase 2: Page-by-page Gemini Vision OCR (gemini-3-flash-preview) + HD Precision Bounding Box Cropping
       const rawHydratedQuestions: (Question & { isContinuationOfPrevPage?: boolean })[] = [];
       let prevPageTailContext = '';
 
       for (let pIdx = 0; pIdx < highResPages.length; pIdx++) {
         const pageDataUrl = highResPages[pIdx];
         setScanStageText(
-          `Gemini Vision AI đang đọc văn bản & cắt hình minh họa gốc 2K trang ${pIdx + 1}/${highResPages.length}...`
+          `Gemini 3 Flash Preview đang đọc văn bản & cắt hình minh họa HD trang ${pIdx + 1}/${highResPages.length}...`
         );
         setScanProgress(20 + Math.round(((pIdx + 0.5) / highResPages.length) * 40));
 
-        const compressedBase64 = await compressImageForVisionAPI(pageDataUrl, 1800, 0.90);
+        const compressedBase64 = await compressImageForVisionAPI(pageDataUrl, 1280, 0.85);
         const ocrRes = await fetch('/api/ocr-page', {
           method: 'POST',
           headers: apiHeaders,
@@ -267,6 +260,11 @@ export default function App() {
           }));
           prevPageTailContext = JSON.stringify(tail);
         }
+
+        // Gentle pacing between pages to prevent RPM quota burst on Gemini API
+        if (pIdx < highResPages.length - 1) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
       }
 
       if (rawHydratedQuestions.length === 0) {
@@ -278,12 +276,12 @@ export default function App() {
       setScanProgress(64);
       let mergedQuestions = mergeQuestionsAcrossPages(rawHydratedQuestions);
 
-      // Phase 4: Comprehensive Quality Audit & AI Auto-Completion (chunked for Vercel 60s safety)
+      // Phase 4: Comprehensive Quality Audit & AI Auto-Completion (chunked by 10 to conserve quota)
       const incompleteQuestions = mergedQuestions.filter((q) => checkQuestionNeedsCompletion(q).incomplete);
 
       if (incompleteQuestions.length > 0) {
         const completedMap = new Map<string, any>();
-        const chunkSize = 6;
+        const chunkSize = 10;
         const totalChunks = Math.ceil(incompleteQuestions.length / chunkSize);
 
         for (let c = 0; c < totalChunks; c++) {
@@ -385,8 +383,8 @@ export default function App() {
         }
       }
 
-      // Phase 6: 3-Layer Independent Answer Verification (2K Zoom Visual AI + Deep Text AI + Deterministic Vietnamese Phonetics)
-      setScanStageText('Đang kiểm chứng độc lập 3 lớp (ảnh 2K cận cảnh + suy luận sâu + ngữ âm tiếng Việt)...');
+      // Phase 6: 3-Layer Independent Answer Verification (HD Zoom Visual AI + Deep Text AI + Deterministic Vietnamese Phonetics)
+      setScanStageText('Đang kiểm chứng độc lập 3 lớp (ảnh HD cận cảnh + suy luận sâu + ngữ âm tiếng Việt)...');
       setScanProgress(85);
       const verificationResult = await runFullVerificationPipeline({
         questions: mergedQuestions,
@@ -421,7 +419,7 @@ export default function App() {
           ? ` Đã tự động chuẩn hóa ${verificationResult.correctedCount} đáp án!`
           : '';
       showToast(
-        `Đã số hóa 2K & lưu vĩnh viễn "${newExam.title}" (${mergedQuestions.length} câu từ ${highResPages.length} trang)!${fixedNote}`,
+        `Đã số hóa HD & lưu vĩnh viễn "${newExam.title}" (${mergedQuestions.length} câu từ ${highResPages.length} trang)!${fixedNote}`,
         'success'
       );
     } catch (error: any) {
@@ -448,6 +446,7 @@ export default function App() {
       const imported: ExamSet = {
         ...parsed,
         id: `exam_import_${Date.now()}`,
+        isSample: false,
         updatedAt: Date.now(),
         pdfPages: Array.isArray(parsed.pdfPages) ? parsed.pdfPages : [],
       };
@@ -457,13 +456,6 @@ export default function App() {
     } catch (err: any) {
       showToast(err?.message || 'Không thể nhập tệp JSON.', 'error');
     }
-  };
-
-  const handleRestoreSampleExam = async () => {
-    const sample = createSampleExamSet();
-    await saveExamToDB(sample);
-    await refreshExamsList();
-    showToast('Đã khôi phục Đề Mẫu chuẩn 8 dạng bài!', 'success');
   };
 
   // Record practice attempt score back to IndexedDB so users see progress on future visits
@@ -528,6 +520,8 @@ export default function App() {
               if (target) {
                 setActiveExam(target);
                 setScreen('studio');
+              } else {
+                showToast('Kho đề đang trống. Hãy tải lên file PDF hoặc nhập đề JSON trước nhé!', 'warning');
               }
             }}
             className={`hover:text-emerald-800 transition-colors whitespace-nowrap shrink-0 ${
@@ -535,18 +529,6 @@ export default function App() {
             }`}
           >
             Phòng Duyệt Đề
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const sample = exams.find((x) => x.id === 'sample_trang_nguyen_v1') || exams[0];
-              if (sample) {
-                startExamInFullscreen(sample, null);
-              }
-            }}
-            className="hover:text-emerald-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            Thi Thử Đề Mẫu
           </button>
           <button
             type="button"
@@ -641,15 +623,11 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      const sample =
-                        exams.find((x) => x.id === 'sample_trang_nguyen_v1') || createSampleExamSet();
-                      startExamInFullscreen(sample, null);
-                    }}
+                    onClick={() => jsonInputRef.current?.click()}
                     className="btn-3d-white px-5 py-3.5 rounded-2xl font-display font-extrabold text-base text-emerald-900 flex items-center gap-2 whitespace-nowrap"
                   >
-                    <Play className="w-5 h-5 fill-emerald-700 text-emerald-700" />
-                    <span>Chơi Thử Ngay Đề Mẫu (8 Dạng Bài)</span>
+                    <FileUp className="w-5 h-5 text-emerald-700" />
+                    <span>Nhập Bộ Đề Đã Lưu (.json)</span>
                   </button>
                 </div>
               </div>
@@ -682,9 +660,9 @@ export default function App() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-emerald-800 pt-1">
-                  <span>Ảnh cắt gốc 2K siêu nét</span>
+                  <span>Ảnh cắt gốc HD sắc nét</span>
                   <span>·</span>
-                  <span>Kiểm chứng đáp án 3 lớp</span>
+                  <span>Gemini 3 Flash Preview</span>
                   <span>·</span>
                   <span>Chơi Toàn màn hình</span>
                 </div>
@@ -750,14 +728,6 @@ export default function App() {
                     <Upload className="w-3.5 h-3.5 text-emerald-700" />
                     <span>Nhập đề (.json)</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleRestoreSampleExam}
-                    className="btn-3d-white px-4 py-2 rounded-2xl font-display font-bold text-xs text-slate-700 flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Khôi phục Đề Mẫu</span>
-                  </button>
                 </div>
               </div>
 
@@ -765,6 +735,39 @@ export default function App() {
                 <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center">
                   <Loader2 className="w-7 h-7 text-emerald-600 animate-spin mx-auto mb-2" />
                   <p className="font-display font-bold text-slate-600">Đang mở Kho Đề Thi...</p>
+                </div>
+              ) : exams.length === 0 ? (
+                <div className="bg-white rounded-3xl border-2 border-dashed border-emerald-200 p-10 text-center space-y-4">
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 mx-auto">
+                    <FileUp className="w-7 h-7" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-display font-extrabold text-lg text-slate-900">
+                      Kho Đề Thi của bạn hiện chưa có bộ đề nào
+                    </p>
+                    <p className="text-xs sm:text-sm font-semibold text-slate-600 max-w-lg mx-auto">
+                      Hãy tải lên tệp PDF hoặc ảnh chụp đề thi Trạng Nguyên Tiếng Việt của bé. Hệ thống sẽ tự động số hóa chuẩn HD, kiểm chứng đáp án và lưu vĩnh viễn tại đây.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => pdfInputRef.current?.click()}
+                      disabled={isScanning}
+                      className="btn-3d-emerald px-5 py-2.5 rounded-2xl font-display font-extrabold text-sm text-white flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Tải Đề PDF / Ảnh Ngay</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jsonInputRef.current?.click()}
+                      className="btn-3d-white px-4 py-2.5 rounded-2xl font-display font-bold text-sm text-slate-700 flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <FileText className="w-4 h-4 text-emerald-700" />
+                      <span>Nhập tệp (.json)</span>
+                    </button>
+                  </div>
                 </div>
               ) : filteredExams.length === 0 ? (
                 <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-2">
@@ -791,11 +794,7 @@ export default function App() {
                               <span>·</span>
                               <span className="tabular-nums">{item.durationMinutes} phút</span>
                             </div>
-                            {item.isSample ? (
-                              <span className="text-amber-700 font-extrabold">Đề Mẫu Chuẩn</span>
-                            ) : (
-                              <span className="tabular-nums">{savedDate}</span>
-                            )}
+                            <span className="tabular-nums">{savedDate}</span>
                           </div>
 
                           <h3 className="font-display font-extrabold text-xl text-slate-900 leading-snug">
@@ -959,7 +958,7 @@ export default function App() {
       {/* Quiet Footer (Hidden in Full-Screen Exam Mode) */}
       {screen !== 'exam' && (
         <footer className="border-t border-slate-200/80 bg-white/70 py-4 px-6 text-center text-xs font-semibold text-slate-500">
-          Trạng Nguyên AI Studio — Hệ thống số hóa đề thi PDF 2K & rèn luyện sự tập trung cho học sinh Tiểu học Việt Nam.
+          Trạng Nguyên AI Studio — Hệ thống số hóa đề thi PDF HD & rèn luyện sự tập trung cho học sinh Tiểu học Việt Nam.
         </footer>
       )}
 
@@ -972,7 +971,7 @@ export default function App() {
         showToast={showToast}
       />
 
-      {/* 2K IMAGE ZOOM LIGHTBOX MODAL */}
+      {/* HD IMAGE ZOOM LIGHTBOX MODAL */}
       {zoomModal && (
         <div
           onClick={() => setZoomModal(null)}
@@ -984,7 +983,7 @@ export default function App() {
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
               <h4 className="font-display font-bold text-lg text-slate-900">
-                {zoomModal.title || 'Xem chi tiết hình minh họa 2K'}
+                {zoomModal.title || 'Xem chi tiết hình minh họa HD'}
               </h4>
               <div className="flex items-center gap-2">
                 <div className="flex items-center bg-slate-100 rounded-xl p-1 gap-1">
@@ -1005,7 +1004,7 @@ export default function App() {
                     onClick={() => setZoomScale((s) => Math.min(2.5, Number((s + 0.5).toFixed(1))))}
                     disabled={zoomScale >= 2.5}
                     className="p-1.5 rounded-lg hover:bg-white text-slate-700 disabled:opacity-40"
-                    title="Phóng lớn chi tiết 2K"
+                    title="Phóng lớn chi tiết HD"
                   >
                     <ZoomIn className="w-4 h-4" />
                   </button>
@@ -1022,7 +1021,7 @@ export default function App() {
             <div className="max-h-[80vh] overflow-auto flex justify-center items-start bg-slate-50 rounded-2xl p-4">
               <img
                 src={zoomModal.src}
-                alt={zoomModal.title || 'Phóng to 2K'}
+                alt={zoomModal.title || 'Phóng to HD'}
                 referrerPolicy="no-referrer"
                 style={{
                   width: zoomScale === 1 ? 'auto' : `${Math.round(zoomScale * 100)}%`,

@@ -84,12 +84,11 @@ function applyVerifiedFields(origQ: Question, verified: any, note?: string, corr
 }
 
 /**
- * Runs the 3-Layer Independent Verification Pipeline across all questions:
- * 1. Visual 2K Zoom Inspection: Re-solves every question that has a cropped mainImage
- *    using the zoomed-in 2K cropped picture directly (eliminates misreading hidden letters / picture clues).
- * 2. Deep Text Verification (ThinkingLevel.HIGH): Cross-checks text questions for exact answer/question match.
- * 3. Deterministic Vietnamese Phonetics Verifier: Mathematically guarantees 100% accuracy for
- *    Vietnamese rhymes (vần), initial consonants (âm đầu), and tones (thanh điệu).
+ * Runs the 3-Layer Independent Verification Pipeline across all questions (quota-optimized HD):
+ * 1. Visual HD Zoom Inspection: Re-solves every question that has a cropped mainImage
+ *    using the zoomed-in HD cropped picture directly (eliminates misreading hidden letters / picture clues).
+ * 2. Deep Text Verification (batched by 12 to minimize Gemini API quota calls).
+ * 3. Deterministic Vietnamese Phonetics Verifier (0 API calls — 100% local exact safety net).
  */
 export async function runFullVerificationPipeline(params: {
   questions: Question[];
@@ -101,7 +100,7 @@ export async function runFullVerificationPipeline(params: {
   let working = params.questions.map((q) => ({ ...q }));
   let correctedCount = 0;
 
-  // LAYER 1: Zoomed-in 2K Cropped-Image Visual Verification
+  // LAYER 1: Zoomed-in HD Cropped-Image Visual Verification
   const visualIndices: number[] = [];
   working.forEach((q, idx) => {
     if (q.mainImage && q.mainImage.startsWith('data:image/')) {
@@ -113,13 +112,13 @@ export async function runFullVerificationPipeline(params: {
     const qIdx = visualIndices[v];
     const q = working[qIdx];
     onProgress?.(
-      `Đang soi phóng to ảnh 2K & kiểm chứng độc lập đáp án Câu ${qIdx + 1} (${v + 1}/${visualIndices.length} câu có tranh)...`,
+      `Đang soi ảnh HD & kiểm chứng độc lập đáp án Câu ${qIdx + 1} (${v + 1}/${visualIndices.length} câu có tranh)...`,
       Math.round(((v + 0.5) / Math.max(1, visualIndices.length + 2)) * 55)
     );
 
     try {
-      // Send zoomed-in cropped image at high crispness (1400px JPEG 0.93)
-      const crispImage = await compressImageForVisionAPI(q.mainImage!, 1400, 0.93);
+      // Send zoomed-in cropped image at crisp HD (960px JPEG 0.85) to save vision tokens & quota
+      const crispImage = await compressImageForVisionAPI(q.mainImage!, 960, 0.85);
       const res = await fetch('/api/verify-questions', {
         method: 'POST',
         headers: apiHeaders,
@@ -139,20 +138,23 @@ export async function runFullVerificationPipeline(params: {
           working[qIdx] = applyVerifiedFields(
             q,
             data.verifiedQuestion,
-            data.verificationNote || 'Đã soi kỹ ảnh 2K và chuẩn hóa lại đáp án khớp 100% với hình vẽ.',
+            data.verificationNote || 'Đã soi kỹ ảnh HD và chuẩn hóa lại đáp án khớp 100% với hình vẽ.',
             wasChanged
           );
         }
+      }
+      if (v < visualIndices.length - 1) {
+        await new Promise((r) => setTimeout(r, 350));
       }
     } catch (err) {
       console.warn(`Visual verification warning for Q${qIdx + 1}:`, err);
     }
   }
 
-  // LAYER 2: Deep Text Logic & Alignment Verification (chunked by 6 for Vercel safety)
+  // LAYER 2: Deep Text Logic & Alignment Verification (chunked by 12 to minimize Gemini API quota calls)
   const textQuestions = working.filter((q) => !q.mainImage);
   if (textQuestions.length > 0) {
-    const chunkSize = 6;
+    const chunkSize = 12;
     const totalChunks = Math.ceil(textQuestions.length / chunkSize);
     const verifiedMap = new Map<string, any>();
 
@@ -178,6 +180,9 @@ export async function runFullVerificationPipeline(params: {
             if (vq && vq.id) verifiedMap.set(vq.id, vq);
           });
         }
+        if (c < totalChunks - 1) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
       } catch (err) {
         console.warn('Text verification chunk warning:', err);
       }
@@ -192,7 +197,7 @@ export async function runFullVerificationPipeline(params: {
     });
   }
 
-  // LAYER 3: Deterministic Mathematical Vietnamese Phonetics Verifier (100% Exact Safety Net)
+  // LAYER 3: Deterministic Mathematical Vietnamese Phonetics Verifier (100% Local, 0 API quota)
   onProgress?.('Đang chạy bộ kiểm chứng toán học vần/âm đầu/thanh điệu Tiếng Việt...', 96);
   working = working.map((q) => {
     const checked = verifyVietnamesePhoneticQuestion(q);

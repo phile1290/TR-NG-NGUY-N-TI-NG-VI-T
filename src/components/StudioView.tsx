@@ -23,7 +23,7 @@ import { buildApiHeaders } from '../utils/dbAndSampleExam';
 import {
   checkQuestionNeedsCompletion,
   compressImageForVisionAPI,
-  enhanceCroppedCanvasTo2K,
+  enhanceCroppedCanvasToHD,
   hydrateQuestionImagesFromPage,
   mergeCompletedQuestion,
   questionMissingReferencedImage,
@@ -291,11 +291,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   };
 
-  // Run 3-Layer Verification Pipeline (2K Zoom Visual AI + High-Thinking Text AI + Deterministic Vietnamese Phonetics)
+  // Run 3-Layer Verification Pipeline (HD Zoom Visual AI + Deep Text AI + Deterministic Vietnamese Phonetics)
   const handleVerifyAllQuestions = async () => {
     if (draftExam.questions.length === 0) return;
     setIsVerifyingAll(true);
-    setVerifyProgressText('Đang kiểm chứng hình ảnh 2K & ngữ âm tiếng Việt...');
+    setVerifyProgressText('Đang kiểm chứng hình ảnh HD & ngữ âm tiếng Việt...');
     try {
       const result = await runFullVerificationPipeline({
         questions: draftExam.questions,
@@ -310,7 +310,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       if (result.correctedCount > 0) {
         showToast(
-          `Đã kiểm chứng & chuẩn hóa lại ${result.correctedCount} câu hỏi bị lệch đáp án (ảnh 2K, suy luận sâu & ngữ âm tiếng Việt). Hãy bấm "Lưu Đề Chuẩn"!`,
+          `Đã kiểm chứng & chuẩn hóa lại ${result.correctedCount} câu hỏi bị lệch đáp án (ảnh HD, suy luận sâu & ngữ âm tiếng Việt). Hãy bấm "Lưu Đề Chuẩn"!`,
           'success'
         );
       } else {
@@ -435,13 +435,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
     ctx.drawImage(imgEl, sx, sy, sw, sh, 0, 0, sw, sh);
 
     const trimmed = trimCanvasWhitespace(canvas, 10);
-    const targetLongEdge = cropTarget.kind === 'main' ? 1920 : 1152;
-    const enhanced2K = enhanceCroppedCanvasTo2K(trimmed, targetLongEdge);
-    const dataUrl = enhanced2K.toDataURL('image/png');
+    const targetLongEdge = cropTarget.kind === 'main' ? 1280 : 720;
+    const enhancedHD = enhanceCroppedCanvasToHD(trimmed, targetLongEdge);
+    const dataUrl = enhancedHD.toDataURL('image/jpeg', 0.92);
 
     applyImageToTarget(dataUrl, cropTarget);
     setCropTarget(null);
-    showToast(`Đã cắt & nâng cấp ảnh 2K sắc nét từ trang PDF số ${cropPageIndex + 1}!`, 'success');
+    showToast(`Đã cắt & tối ưu ảnh HD sắc nét từ trang PDF số ${cropPageIndex + 1}!`, 'success');
   };
 
   return (
@@ -560,7 +560,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               disabled={isVerifyingAll || isAutoCompletingAll}
               onClick={handleVerifyAllQuestions}
               className="w-full btn-3d-emerald py-2 px-3 rounded-2xl font-display font-extrabold text-xs text-white flex items-center justify-center gap-1.5"
-              title="Kiểm chứng độc lập 3 lớp: Đọc lại ảnh 2K cận cảnh + Suy luận sâu + Kiểm tra ngữ âm vần/thanh tiếng Việt"
+              title="Kiểm chứng độc lập 3 lớp: Đọc lại ảnh HD cận cảnh + Suy luận sâu + Kiểm tra ngữ âm vần/thanh tiếng Việt"
             >
               <ShieldCheck className={`w-4 h-4 shrink-0 ${isVerifyingAll ? 'animate-pulse' : ''}`} />
               <span className="truncate">
@@ -845,7 +845,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     src={activeQ.mainImage}
                     alt="Minh họa câu hỏi"
                     referrerPolicy="no-referrer"
-                    onClick={() => onZoomImage(activeQ.mainImage!, `Ảnh minh họa Câu ${selectedIdx + 1} (2K)`)}
+                    onClick={() => onZoomImage(activeQ.mainImage!, `Ảnh minh họa Câu ${selectedIdx + 1} (HD)`)}
                     className="max-h-80 object-contain rounded-xl cursor-zoom-in"
                   />
                 </div>

@@ -214,7 +214,7 @@ export const ApiKeySettingsModal: React.FC<ApiKeySettingsModalProps> = ({
               • Khóa API được lưu trữ vĩnh viễn trong <strong>IndexedDB</strong> trên trình duyệt của riêng bạn và tự động nạp lại mỗi khi mở ứng dụng.
             </p>
             <p>
-              • Hệ thống tự động khóa cố định mô hình tối ưu nhất cho OCR Tiếng Việt, định vị cắt ảnh gốc và hoàn thiện câu hỏi (không cần chọn model thủ công).
+              • Hệ thống sử dụng duy nhất 01 mô hình <strong>gemini-3-flash-preview</strong> kết hợp nén ảnh <strong>HD</strong> cho mọi tác vụ (OCR Tiếng Việt, cắt ảnh gốc, hoàn thiện & kiểm chứng đáp án) để tiết kiệm tối đa quota API Key.
             </p>
             <p>
               • Bạn có thể tạo Gemini API Key miễn phí tại{' '}
