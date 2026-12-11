@@ -9,6 +9,8 @@ import {
   runGenerateIllustration,
   runOcrPage,
   runTestApiKey,
+  runVerifyTextQuestions,
+  runVerifyVisualQuestion,
 } from './api/_gemini.js';
 
 dotenv.config();
@@ -88,6 +90,35 @@ async function startServer() {
       return res.status(400).json({
         ok: false,
         error: error?.message || 'Không thể kết nối với Gemini API Key này.',
+      });
+    }
+  });
+
+  app.post('/api/verify-questions', async (req, res) => {
+    try {
+      const apiKey = resolveApiKey(req.headers['x-gemini-api-key']);
+      const { mode, question, croppedImageBase64, mimeType, questions } = req.body || {};
+
+      if (mode === 'visual' && question && croppedImageBase64) {
+        const result = await runVerifyVisualQuestion({
+          apiKey,
+          question,
+          croppedImageBase64,
+          mimeType,
+        });
+        return res.json(result);
+      }
+
+      if (Array.isArray(questions) && questions.length > 0) {
+        const verifiedQuestions = await runVerifyTextQuestions({ apiKey, questions });
+        return res.json({ verifiedQuestions });
+      }
+
+      return res.status(400).json({ error: 'Thiếu dữ liệu câu hỏi cần kiểm chứng.' });
+    } catch (error: any) {
+      console.error('Error in /api/verify-questions:', error);
+      return res.status(500).json({
+        error: error?.message || 'Lỗi khi kiểm chứng độc lập đáp án bằng AI.',
       });
     }
   });

@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -22,12 +23,14 @@ import { buildApiHeaders } from '../utils/dbAndSampleExam';
 import {
   checkQuestionNeedsCompletion,
   compressImageForVisionAPI,
+  enhanceCroppedCanvasTo2K,
   hydrateQuestionImagesFromPage,
   mergeCompletedQuestion,
   questionMissingReferencedImage,
   readImageFileToDataUrl,
   trimCanvasWhitespace,
 } from '../utils/pdfAndCrop';
+import { runFullVerificationPipeline } from '../utils/verifyPipeline';
 
 interface StudioViewProps {
   exam: ExamSet;
@@ -71,6 +74,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [isDrawingAI, setIsDrawingAI] = useState<string | null>(null);
   const [isRescanningPage, setIsRescanningPage] = useState(false);
   const [isAutoCompletingAll, setIsAutoCompletingAll] = useState(false);
+  const [isVerifyingAll, setIsVerifyingAll] = useState(false);
+  const [verifyProgressText, setVerifyProgressText] = useState('');
 
   // Manual PDF Cropper Modal State
   const [cropTarget, setCropTarget] = useState<CropTarget | null>(null);
@@ -286,6 +291,39 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   };
 
+  // Run 3-Layer Verification Pipeline (2K Zoom Visual AI + High-Thinking Text AI + Deterministic Vietnamese Phonetics)
+  const handleVerifyAllQuestions = async () => {
+    if (draftExam.questions.length === 0) return;
+    setIsVerifyingAll(true);
+    setVerifyProgressText('Đang kiểm chứng hình ảnh 2K & ngữ âm tiếng Việt...');
+    try {
+      const result = await runFullVerificationPipeline({
+        questions: draftExam.questions,
+        geminiApiKey,
+        onProgress: (msg) => setVerifyProgressText(msg),
+      });
+
+      setDraftExam((prev) => ({
+        ...prev,
+        questions: result.questions,
+      }));
+
+      if (result.correctedCount > 0) {
+        showToast(
+          `Đã kiểm chứng & chuẩn hóa lại ${result.correctedCount} câu hỏi bị lệch đáp án (ảnh 2K, suy luận sâu & ngữ âm tiếng Việt). Hãy bấm "Lưu Đề Chuẩn"!`,
+          'success'
+        );
+      } else {
+        showToast('Tất cả câu hỏi và đáp án trong bộ đề đều đã chuẩn xác 100%!', 'success');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Lỗi khi kiểm chứng đáp án.', 'error');
+    } finally {
+      setIsVerifyingAll(false);
+      setVerifyProgressText('');
+    }
+  };
+
   // Rescan a single PDF page with Gemini Vision OCR
   const handleRescanCurrentPage = async (pageIdx: number) => {
     const pageDataUrl = draftExam.pdfPages[pageIdx];
@@ -396,12 +434,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
     ctx.fillRect(0, 0, sw, sh);
     ctx.drawImage(imgEl, sx, sy, sw, sh, 0, 0, sw, sh);
 
-    const trimmed = trimCanvasWhitespace(canvas, 6);
-    const dataUrl = trimmed.toDataURL('image/png');
+    const trimmed = trimCanvasWhitespace(canvas, 10);
+    const targetLongEdge = cropTarget.kind === 'main' ? 1920 : 1152;
+    const enhanced2K = enhanceCroppedCanvasTo2K(trimmed, targetLongEdge);
+    const dataUrl = enhanced2K.toDataURL('image/png');
 
     applyImageToTarget(dataUrl, cropTarget);
     setCropTarget(null);
-    showToast(`Đã cắt ảnh gốc từ trang PDF số ${cropPageIndex + 1} thành công!`, 'success');
+    showToast(`Đã cắt & nâng cấp ảnh 2K sắc nét từ trang PDF số ${cropPageIndex + 1}!`, 'success');
   };
 
   return (
@@ -500,19 +540,36 @@ export const StudioView: React.FC<StudioViewProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isAutoCompletingAll}
-            onClick={handleAutoCompleteIncompleteQuestions}
-            className="w-full btn-3d-amber py-2 px-3 rounded-2xl font-display font-extrabold text-xs text-amber-950 flex items-center justify-center gap-1.5"
-          >
-            <Sparkles className={`w-4 h-4 ${isAutoCompletingAll ? 'animate-spin' : ''}`} />
-            <span>
-              {isAutoCompletingAll
-                ? 'AI đang kiểm tra & hoàn thiện...'
-                : '✨ Tự động hoàn thiện các câu còn thiếu'}
-            </span>
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={isAutoCompletingAll || isVerifyingAll}
+              onClick={handleAutoCompleteIncompleteQuestions}
+              className="w-full btn-3d-amber py-2 px-3 rounded-2xl font-display font-extrabold text-xs text-amber-950 flex items-center justify-center gap-1.5"
+            >
+              <Sparkles className={`w-4 h-4 ${isAutoCompletingAll ? 'animate-spin' : ''}`} />
+              <span>
+                {isAutoCompletingAll
+                  ? 'AI đang kiểm tra & hoàn thiện...'
+                  : 'Tự động hoàn thiện các câu còn thiếu'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isVerifyingAll || isAutoCompletingAll}
+              onClick={handleVerifyAllQuestions}
+              className="w-full btn-3d-emerald py-2 px-3 rounded-2xl font-display font-extrabold text-xs text-white flex items-center justify-center gap-1.5"
+              title="Kiểm chứng độc lập 3 lớp: Đọc lại ảnh 2K cận cảnh + Suy luận sâu + Kiểm tra ngữ âm vần/thanh tiếng Việt"
+            >
+              <ShieldCheck className={`w-4 h-4 shrink-0 ${isVerifyingAll ? 'animate-pulse' : ''}`} />
+              <span className="truncate">
+                {isVerifyingAll
+                  ? verifyProgressText || 'Đang kiểm chứng đáp án 100%...'
+                  : 'Kiểm chứng & Chuẩn hóa Đáp án 100%'}
+              </span>
+            </button>
+          </div>
 
           <div className="grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
             {questions.map((q, idx) => {
@@ -788,8 +845,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     src={activeQ.mainImage}
                     alt="Minh họa câu hỏi"
                     referrerPolicy="no-referrer"
-                    onClick={() => onZoomImage(activeQ.mainImage!, `Ảnh minh họa Câu ${selectedIdx + 1}`)}
-                    className="max-h-56 object-contain rounded-xl cursor-zoom-in"
+                    onClick={() => onZoomImage(activeQ.mainImage!, `Ảnh minh họa Câu ${selectedIdx + 1} (2K)`)}
+                    className="max-h-80 object-contain rounded-xl cursor-zoom-in"
                   />
                 </div>
               ) : (

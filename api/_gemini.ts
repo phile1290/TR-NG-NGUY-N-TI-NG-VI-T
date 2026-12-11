@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 export const MODEL_CHAIN = [
   'gemini-4-hydrogen',
@@ -35,6 +35,7 @@ export async function callGeminiWithRetry(params: {
   contents: any;
   systemInstruction?: string;
   responseMimeType?: string;
+  highThinking?: boolean;
 }): Promise<{ text: string; modelUsed: string }> {
   const ai = createGeminiClient(params.apiKey);
   let lastError: any = null;
@@ -43,12 +44,17 @@ export async function callGeminiWithRetry(params: {
   for (const modelToUse of MODEL_CHAIN) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        const useHighThinking =
+          Boolean(params.highThinking) && modelToUse === 'gemini-4-hydrogen';
         const response = await ai.models.generateContent({
           model: modelToUse,
           contents: params.contents,
           config: {
             ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
             ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
+            ...(useHighThinking
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } }
+              : {}),
           },
         });
         return { text: response.text ?? '', modelUsed: modelToUse };
@@ -138,11 +144,11 @@ QUY TẮC BẮT BUỘC TUYỆT ĐỐI (KHÔNG ĐƯỢC VI PHẠM):
 3. TỌA ĐỘ CẮT ẢNH GỐC CHÍNH XÁC TUYỆT ĐỐI [ymin, xmin, ymax, xmax] (THANG 0..1000):
    - Hệ tọa độ chuẩn hóa: góc trên-trái là [0, 0], góc dưới-phải là [1000, 1000].
    - "mainImageBox": [ymin, xmin, ymax, xmax] cho bức tranh/hình minh họa CHUNG của câu hỏi.
-     + Cắt KHÍT sát vùng hình vẽ/ảnh minh họa, KHÔNG dính dòng chữ "Câu hỏi X", KHÔNG dính văn bản yêu cầu chính, KHÔNG dính các đáp án A, B, C, D.
+     + BAO TRỌN 100% toàn bộ khung hình vẽ/bức ảnh kể cả mọi chi tiết nhỏ, vật thể, con vật hoặc chữ cái nằm sát mép tranh — TUYỆT ĐỐI KHÔNG CẮT CỤT bất kỳ góc hay chi tiết nào!
+     + KHÔNG dính dòng chữ "Câu hỏi X", KHÔNG dính văn bản yêu cầu chính, KHÔNG dính các phương án A, B, C, D.
      + Nếu câu hỏi chỉ có chữ (không có ảnh chung), đặt "mainImageBox": null.
    - "imageBox" (cho từng đáp án trong options, hoặc leftBox/rightBox trong pairs, hoặc imageBox trong orderItems):
-     + Cắt KHÍT từng hình vẽ nhỏ bên trong thẻ đó.
-     + TUYỆT ĐỐI KHÔNG dính nút radio tròn (○), ô checkbox (☐), chữ cái A., B., C., D. hay tiêu đề bên ngoài hình.
+     + Bao trọn 100% từng hình vẽ nhỏ bên trong thẻ đó mà KHÔNG dính nút radio tròn (○), ô checkbox (☐), chữ cái A., B., C., D. hay tiêu đề bên ngoài.
      + Nếu phương án chỉ có chữ, đặt "imageBox": null.
    - Không bao giờ trả về tọa độ bao trùm toàn trang [0, 0, 1000, 1000]. Đảm bảo ymin < ymax và xmin < xmax.
 
@@ -336,4 +342,117 @@ export async function runTestApiKey(apiKey: string) {
     contents: 'Trả lời duy nhất 2 từ: "Kết nối thành công"',
   });
   return { ok: true, model: modelUsed, reply: text.trim() };
+}
+
+/**
+ * Pass-2 Independent Deep Verification for a SINGLE Visual Question using its zoomed-in 2K cropped image.
+ * Eliminates visual guessing errors (such as hidden letters behind toys, counting animals, identifying fruits).
+ */
+export async function runVerifyVisualQuestion(params: {
+  apiKey: string;
+  question: any;
+  croppedImageBase64: string;
+  mimeType?: string;
+}) {
+  const { apiKey, question, croppedImageBase64, mimeType = 'image/jpeg' } = params;
+  const cleanBase64 = croppedImageBase64.replace(/^data:image\/\w+;base64,/, '');
+
+  const verifyPrompt = `Bạn là Giám khảo Chấm thi Độc lập của kỳ thi Trạng Nguyên Tiếng Việt Tiểu học.
+NHIỆM VỤ BẮT BUỘC: Kiểm chứng ĐỘC LẬP 100% câu hỏi dưới đây dựa trực tiếp vào BỨC ẢNH PHÓNG TO ĐÍNH KÈM!
+
+QUY TRÌNH KIỂM CHỨNG NGHIÊM NGẶT:
+1. QUAN SÁT KỸ TỪNG CHI TIẾT TRONG BỨC ẢNH PHÓNG TO:
+   - Nếu đề hỏi chữ cái ẩn nấp sau đồ vật (ví dụ: sau bộ xếp hình, sau máy bay, trên cây, cạnh bàn...), hãy soi thật kỹ hình dáng từng chữ cái ẩn ngay tại vị trí vật thể đó và đối chiếu với kho từ (bank) hoặc các phương án (options)!
+   - Nếu đề hỏi về con vật, đồ vật, hoạt động, số lượng hoặc khung cảnh trong tranh, hãy liệt kê chính xác những gì THỰC SỰ nhìn thấy trong tranh.
+2. TỰ GIẢI LẠI CÂU HỎI TỪ ĐẦU — TUYỆT ĐỐI KHÔNG TIN MÙ QUÁNG VÀO ĐÁP ÁN NHÁP HIỆN TẠI!
+3. KIỂM TRA TÍNH KHỚP TUYỆT ĐỐI GIỮA CÂU HỎI VÀ ĐÁP ÁN (CẤM CÂU HỎI MỘT ĐƯỜNG ĐÁP ÁN MỘT NẺO):
+   - Giữ nguyên nguyên văn prompt, subPrompt, sentence và các phương án gốc của đề.
+   - Sửa lại chính xác "correctAnswer", "blanks", "dropdowns[].correct", "pairs", "orderItems", "groups" sao cho KHỚP 100% với bằng chứng trực quan trong bức ảnh đính kèm.
+   - Viết lại "explanation" mô tả rõ vị trí/bằng chứng cụ thể nhìn thấy trong tranh để học sinh lớp 1 kiểm chứng được ngay.
+   - Nếu phát hiện và sửa sai so với đáp án nháp, đặt "wasCorrected": true và ghi rõ lý do trong "verificationNote". Nếu đáp án nháp đã chính xác 100%, đặt "wasCorrected": false.
+
+Câu hỏi cần kiểm chứng:
+${JSON.stringify(question, null, 2)}
+
+Trả về JSON theo đúng cấu trúc:
+{
+  "wasCorrected": true/false,
+  "verificationNote": "Ghi chú ngắn gọn kết quả kiểm chứng",
+  "verifiedQuestion": { ...toàn bộ các trường đã kiểm chứng chuẩn xác, giữ nguyên id... }
+}`;
+
+  const { text: rawText } = await callGeminiWithRetry({
+    apiKey,
+    systemInstruction: OCR_SYSTEM_INSTRUCTION,
+    responseMimeType: 'application/json',
+    highThinking: true,
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType,
+            data: cleanBase64,
+          },
+        },
+        { text: verifyPrompt },
+      ],
+    },
+  });
+
+  const parsed = cleanJsonResponse(rawText);
+  return {
+    wasCorrected: Boolean(parsed?.wasCorrected),
+    verificationNote: String(parsed?.verificationNote || ''),
+    verifiedQuestion: parsed?.verifiedQuestion || question,
+  };
+}
+
+/**
+ * Pass-2 Independent Deep Verification for Text Questions (checking Vietnamese rhymes,
+ * spelling, initial consonants, tones, dropdown/fill/order/group consistency with ThinkingLevel.HIGH).
+ */
+export async function runVerifyTextQuestions(params: {
+  apiKey: string;
+  questions: any[];
+}) {
+  const { apiKey, questions } = params;
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return [];
+  }
+
+  const verifyPrompt = `Bạn là Hội đồng Giám khảo Ngôn ngữ học & Tiếng Việt Tiểu học kiểm định đáp án 100% trước khi xuất bản.
+NHIỆM VỤ BẮT BUỘC: Kiểm chứng ĐỘC LẬP từng câu hỏi dưới đây để đảm bảo TUYỆT ĐỐI KHÔNG BAO GIỜ có tình trạng "câu hỏi một đường, đáp án một nẻo" hoặc nhầm lẫn vần/âm/chính tả Tiếng Việt!
+
+QUY TẮC KIỂM CHỨNG NGHIÊM NGẶT CHO TỪNG CÂU:
+1. ĐÁNH VẦN TỪNG TIẾNG KHI GẶP CÂU HỎI VỀ VẦN / ÂM ĐẦU / THANH ĐIỆU / CHÍNH TẢ:
+   - Ví dụ: Khi phân loại nhóm vần "ôi" và vần "ơi":
+     + "đội" = đ + ôi + nặng -> VẦN "ÔI" (tuyệt đối KHÔNG phải "ơi"!)
+     + "rơi" = r + ơi -> VẦN "ƠI" (tuyệt đối KHÔNG phải "ôi"!)
+     + "xôi" = x + ôi -> VẦN "ÔI"; "ngồi" = ng + ôi + huyền -> VẦN "ÔI"
+     + "bơi" = b + ơi -> VẦN "ƠI"; "mới" = m + ơi + sắc -> VẦN "ƠI"
+   - Phải kiểm tra đánh vần từng tiếng một cho MỌI câu hỏi thuộc dạng "group", "single", "multi", "dropdown", "fill", "drag_fill", "match", "order"!
+2. KIỂM TRA SỰ KHỚP TUYỆT ĐỐI GIỮA ĐỀ BÀI, ĐÁP ÁN VÀ GIẢI THÍCH:
+   - Giữ nguyên 100% đề bài gốc (prompt, subPrompt, sentence).
+   - Nếu đáp án nháp bị sai hoặc mâu thuẫn với đề bài / lời giải thích, PHẢI sửa lại đáp án và lời giải thích cho chuẩn xác 100%!
+   - Đảm bảo với dạng "fill" / "drag_fill" / "dropdown", số lượng đáp án trong "blanks" / "dropdowns" khớp chính xác số lượng chỗ trống trong "sentence", và đáp án đúng phải nằm trong danh sách options/bank!
+   - Với các câu bạn đã sửa sai đáp án, đặt "aiCompleted": true và ghi rõ vào "aiCompletionNote" lỗi đã được kiểm chứng và sửa lại.
+
+Danh sách câu hỏi cần kiểm chứng độc lập:
+${JSON.stringify(questions, null, 2)}
+
+Trả về JSON theo cấu trúc:
+{
+  "verifiedQuestions": [ ...danh sách đầy đủ từng câu hỏi đã kiểm chứng chuẩn 100%, giữ nguyên id... ]
+}`;
+
+  const { text: rawText } = await callGeminiWithRetry({
+    apiKey,
+    systemInstruction: OCR_SYSTEM_INSTRUCTION,
+    responseMimeType: 'application/json',
+    highThinking: true,
+    contents: verifyPrompt,
+  });
+
+  const parsed = cleanJsonResponse(rawText);
+  return Array.isArray(parsed?.verifiedQuestions) ? parsed.verifiedQuestions : questions;
 }

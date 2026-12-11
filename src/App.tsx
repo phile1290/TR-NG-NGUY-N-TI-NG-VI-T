@@ -17,6 +17,8 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { ApiKeySettingsModal } from './components/ApiKeySettingsModal';
 import { ExamRoomView } from './components/ExamRoomView';
@@ -44,6 +46,8 @@ import {
   readImageFileToDataUrl,
   renderPdfToHighResPages,
 } from './utils/pdfAndCrop';
+import { enterBrowserFullscreen, exitBrowserFullscreen } from './utils/fullscreen';
+import { runFullVerificationPipeline } from './utils/verifyPipeline';
 
 type AppScreen = 'dashboard' | 'studio' | 'exam' | 'result';
 
@@ -76,7 +80,21 @@ export default function App() {
   // Custom Modals & Toasts (No browser alert/confirm/prompt)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [zoomModal, setZoomModal] = useState<{ src: string; title?: string } | null>(null);
+  const [zoomScale, setZoomScale] = useState<number>(1);
   const [deleteTargetExam, setDeleteTargetExam] = useState<ExamSet | null>(null);
+
+  const openZoomModal = (src: string, title?: string) => {
+    setZoomScale(1);
+    setZoomModal({ src, title });
+  };
+
+  const startExamInFullscreen = (exam: ExamSet, filterIds: string[] | null = null) => {
+    enterBrowserFullscreen();
+    setActiveExam(exam);
+    setExamFilterQuestionIds(filterIds);
+    setLastAnswers({});
+    setScreen('exam');
+  };
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -152,7 +170,7 @@ export default function App() {
 
     setIsScanning(true);
     setScanProgress(5);
-    setScanStageText('Đang khởi tạo bộ đọc PDF.js độ phân giải cao (scale: 2.5)...');
+    setScanStageText('Đang khởi tạo bộ kết xuất PDF 2K siêu nét (không bỏ sót chi tiết)...');
 
     try {
       let highResPages: string[] = [];
@@ -161,8 +179,8 @@ export default function App() {
 
       if (files.length === 1 && firstFile.name.toLowerCase().endsWith('.pdf')) {
         highResPages = await renderPdfToHighResPages(firstFile, (curr, total) => {
-          setScanStageText(`Đang kết xuất trang PDF ${curr}/${total} ở độ phân giải cao (scale: 2.5)...`);
-          setScanProgress(Math.round((curr / total) * 24));
+          setScanStageText(`Đang kết xuất trang PDF ${curr}/${total} ở độ phân giải 2K sắc nét...`);
+          setScanProgress(Math.round((curr / total) * 20));
         });
       } else {
         for (let i = 0; i < files.length; i++) {
@@ -175,7 +193,7 @@ export default function App() {
             const imgUrl = await readImageFileToDataUrl(f);
             highResPages.push(imgUrl);
           }
-          setScanProgress(Math.round(((i + 1) / files.length) * 24));
+          setScanProgress(Math.round(((i + 1) / files.length) * 20));
         }
       }
 
@@ -185,18 +203,18 @@ export default function App() {
 
       const apiHeaders = buildApiHeaders(geminiApiKey);
 
-      // Phase 2: Page-by-page Gemini Vision OCR + Precision Bounding Box Cropping from High-Res Pages
+      // Phase 2: Page-by-page Gemini Vision OCR + 2K Precision Bounding Box Cropping from High-Res Pages
       const rawHydratedQuestions: (Question & { isContinuationOfPrevPage?: boolean })[] = [];
       let prevPageTailContext = '';
 
       for (let pIdx = 0; pIdx < highResPages.length; pIdx++) {
         const pageDataUrl = highResPages[pIdx];
         setScanStageText(
-          `Gemini Vision AI đang đọc chính xác văn bản & cắt hình minh họa gốc trang ${pIdx + 1}/${highResPages.length}...`
+          `Gemini Vision AI đang đọc văn bản & cắt hình minh họa gốc 2K trang ${pIdx + 1}/${highResPages.length}...`
         );
-        setScanProgress(24 + Math.round(((pIdx + 0.5) / highResPages.length) * 46));
+        setScanProgress(20 + Math.round(((pIdx + 0.5) / highResPages.length) * 40));
 
-        const compressedBase64 = await compressImageForVisionAPI(pageDataUrl, 1600, 0.88);
+        const compressedBase64 = await compressImageForVisionAPI(pageDataUrl, 1800, 0.90);
         const ocrRes = await fetch('/api/ocr-page', {
           method: 'POST',
           headers: apiHeaders,
@@ -257,7 +275,7 @@ export default function App() {
 
       // Phase 3: Cross-Page Intelligent Question Merger
       setScanStageText('Đang gộp thông minh các câu xuyên trang và đồng bộ menu xổ xuống...');
-      setScanProgress(74);
+      setScanProgress(64);
       let mergedQuestions = mergeQuestionsAcrossPages(rawHydratedQuestions);
 
       // Phase 4: Comprehensive Quality Audit & AI Auto-Completion (chunked for Vercel 60s safety)
@@ -272,7 +290,7 @@ export default function App() {
           setScanStageText(
             `Đang xây dựng hoàn thiện ${incompleteQuestions.length} câu hỏi chưa đầy đủ (đợt ${c + 1}/${totalChunks})...`
           );
-          setScanProgress(76 + Math.round(((c + 1) / totalChunks) * 14));
+          setScanProgress(66 + Math.round(((c + 1) / totalChunks) * 12));
 
           const chunk = incompleteQuestions.slice(c * chunkSize, (c + 1) * chunkSize).map((q) => ({
             id: q.id,
@@ -332,7 +350,7 @@ export default function App() {
         setScanStageText(
           `Đang dựng bổ sung hình minh họa cho ${missingVisualQs.length} câu bị khuyết ảnh trong file gốc...`
         );
-        setScanProgress(94);
+        setScanProgress(82);
 
         for (const mvq of missingVisualQs) {
           try {
@@ -367,6 +385,19 @@ export default function App() {
         }
       }
 
+      // Phase 6: 3-Layer Independent Answer Verification (2K Zoom Visual AI + Deep Text AI + Deterministic Vietnamese Phonetics)
+      setScanStageText('Đang kiểm chứng độc lập 3 lớp (ảnh 2K cận cảnh + suy luận sâu + ngữ âm tiếng Việt)...');
+      setScanProgress(85);
+      const verificationResult = await runFullVerificationPipeline({
+        questions: mergedQuestions,
+        geminiApiKey,
+        onProgress: (msg, pct) => {
+          setScanStageText(msg);
+          setScanProgress(85 + Math.round((pct / 100) * 14));
+        },
+      });
+      mergedQuestions = verificationResult.questions;
+
       setScanProgress(100);
       const newExam: ExamSet = {
         id: `exam_${Date.now()}`,
@@ -385,8 +416,12 @@ export default function App() {
       await refreshExamsList();
       setActiveExam(newExam);
       setScreen('studio');
+      const fixedNote =
+        verificationResult.correctedCount > 0
+          ? ` Đã tự động chuẩn hóa ${verificationResult.correctedCount} đáp án!`
+          : '';
       showToast(
-        `Đã số hóa & lưu vĩnh viễn "${newExam.title}" (${mergedQuestions.length} câu từ ${highResPages.length} trang)!`,
+        `Đã số hóa 2K & lưu vĩnh viễn "${newExam.title}" (${mergedQuestions.length} câu từ ${highResPages.length} trang)!${fixedNote}`,
         'success'
       );
     } catch (error: any) {
@@ -433,6 +468,7 @@ export default function App() {
 
   // Record practice attempt score back to IndexedDB so users see progress on future visits
   const handleFinishExamAndRecord = async (answers: UserAnswersMap, elapsedSec: number) => {
+    exitBrowserFullscreen();
     setLastAnswers(answers);
     setLastElapsedSeconds(elapsedSec);
     setScreen('result');
@@ -462,7 +498,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FFFDF5] text-slate-800">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      {/* Top Bar Contract: Hidden in Full-Screen Exam Mode so Game occupies 100% viewport */}
+      {screen !== 'exam' && (
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-emerald-200/80 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-6">
         {/* Zone 1: Single-line Brand Title */}
         <button
@@ -504,14 +541,10 @@ export default function App() {
             onClick={() => {
               const sample = exams.find((x) => x.id === 'sample_trang_nguyen_v1') || exams[0];
               if (sample) {
-                setActiveExam(sample);
-                setExamFilterQuestionIds(null);
-                setScreen('exam');
+                startExamInFullscreen(sample, null);
               }
             }}
-            className={`hover:text-emerald-800 transition-colors whitespace-nowrap shrink-0 ${
-              screen === 'exam' ? 'text-emerald-800 underline decoration-2 underline-offset-4' : ''
-            }`}
+            className="hover:text-emerald-800 transition-colors whitespace-nowrap shrink-0"
           >
             Thi Thử Đề Mẫu
           </button>
@@ -554,6 +587,7 @@ export default function App() {
           </button>
         </div>
       </header>
+      )}
 
       {/* Hidden File Inputs */}
       <input
@@ -610,9 +644,7 @@ export default function App() {
                     onClick={() => {
                       const sample =
                         exams.find((x) => x.id === 'sample_trang_nguyen_v1') || createSampleExamSet();
-                      setActiveExam(sample);
-                      setExamFilterQuestionIds(null);
-                      setScreen('exam');
+                      startExamInFullscreen(sample, null);
                     }}
                     className="btn-3d-white px-5 py-3.5 rounded-2xl font-display font-extrabold text-base text-emerald-900 flex items-center gap-2 whitespace-nowrap"
                   >
@@ -650,11 +682,11 @@ export default function App() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-emerald-800 pt-1">
-                  <span>PDF.js Scale 2.5</span>
+                  <span>Ảnh cắt gốc 2K siêu nét</span>
                   <span>·</span>
-                  <span>Cắt ảnh gốc tự gọt viền</span>
+                  <span>Kiểm chứng đáp án 3 lớp</span>
                   <span>·</span>
-                  <span>Tự hoàn thiện câu thiếu</span>
+                  <span>Chơi Toàn màn hình</span>
                 </div>
               </div>
             </div>
@@ -795,11 +827,7 @@ export default function App() {
                           <div className="grid grid-cols-2 gap-2.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setActiveExam(item);
-                                setExamFilterQuestionIds(null);
-                                setScreen('exam');
-                              }}
+                              onClick={() => startExamInFullscreen(item, null)}
                               className="btn-3d-emerald py-2.5 px-3 rounded-2xl font-display font-extrabold text-sm text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
                             >
                               <Play className="w-4 h-4 fill-current" />
@@ -893,13 +921,9 @@ export default function App() {
             exam={activeExam}
             geminiApiKey={geminiApiKey}
             onSaveExam={handleSaveExam}
-            onStartExam={(updated) => {
-              setActiveExam(updated);
-              setExamFilterQuestionIds(null);
-              setScreen('exam');
-            }}
+            onStartExam={(updated) => startExamInFullscreen(updated, null)}
             onBackToDashboard={() => setScreen('dashboard')}
-            onZoomImage={(src, title) => setZoomModal({ src, title })}
+            onZoomImage={(src, title) => openZoomModal(src, title)}
             showToast={showToast}
           />
         )}
@@ -909,8 +933,11 @@ export default function App() {
             exam={activeExam}
             questionFilterIds={examFilterQuestionIds}
             onFinishExam={handleFinishExamAndRecord}
-            onExitExam={() => setScreen('dashboard')}
-            onZoomImage={(src, title) => setZoomModal({ src, title })}
+            onExitExam={() => {
+              exitBrowserFullscreen();
+              setScreen('dashboard');
+            }}
+            onZoomImage={(src, title) => openZoomModal(src, title)}
           />
         )}
 
@@ -920,27 +947,21 @@ export default function App() {
             testedQuestionIds={examFilterQuestionIds}
             answers={lastAnswers}
             elapsedSeconds={lastElapsedSeconds}
-            onRetryAll={() => {
-              setExamFilterQuestionIds(null);
-              setLastAnswers({});
-              setScreen('exam');
-            }}
-            onRetryWrongOnly={(wrongIds) => {
-              setExamFilterQuestionIds(wrongIds);
-              setLastAnswers({});
-              setScreen('exam');
-            }}
+            onRetryAll={() => startExamInFullscreen(activeExam, null)}
+            onRetryWrongOnly={(wrongIds) => startExamInFullscreen(activeExam, wrongIds)}
             onOpenStudio={() => setScreen('studio')}
             onBackToDashboard={() => setScreen('dashboard')}
-            onZoomImage={(src, title) => setZoomModal({ src, title })}
+            onZoomImage={(src, title) => openZoomModal(src, title)}
           />
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200/80 bg-white/70 py-4 px-6 text-center text-xs font-semibold text-slate-500">
-        Trạng Nguyên AI Studio — Hệ thống số hóa đề thi PDF & rèn luyện sự tập trung cho học sinh Tiểu học Việt Nam.
-      </footer>
+      {/* Quiet Footer (Hidden in Full-Screen Exam Mode) */}
+      {screen !== 'exam' && (
+        <footer className="border-t border-slate-200/80 bg-white/70 py-4 px-6 text-center text-xs font-semibold text-slate-500">
+          Trạng Nguyên AI Studio — Hệ thống số hóa đề thi PDF 2K & rèn luyện sự tập trung cho học sinh Tiểu học Việt Nam.
+        </footer>
+      )}
 
       {/* SETTINGS MODAL (GEAR ICON) */}
       <ApiKeySettingsModal
@@ -951,34 +972,64 @@ export default function App() {
         showToast={showToast}
       />
 
-      {/* IMAGE ZOOM LIGHTBOX MODAL */}
+      {/* 2K IMAGE ZOOM LIGHTBOX MODAL */}
       {zoomModal && (
         <div
           onClick={() => setZoomModal(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-4xl w-full p-4 sm:p-6 space-y-3 shadow-2xl animate-pop"
+            className="bg-white rounded-3xl max-w-6xl w-full p-4 sm:p-6 space-y-3 shadow-2xl animate-pop"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
               <h4 className="font-display font-bold text-lg text-slate-900">
-                {zoomModal.title || 'Xem chi tiết hình minh họa'}
+                {zoomModal.title || 'Xem chi tiết hình minh họa 2K'}
               </h4>
-              <button
-                type="button"
-                onClick={() => setZoomModal(null)}
-                className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center bg-slate-100 rounded-xl p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale((s) => Math.max(1, Number((s - 0.5).toFixed(1))))}
+                    disabled={zoomScale <= 1}
+                    className="p-1.5 rounded-lg hover:bg-white text-slate-700 disabled:opacity-40"
+                    title="Thu nhỏ"
+                  >
+                    <ZoomOut className="w-4 h-4" />
+                  </button>
+                  <span className="px-2 text-xs font-display font-extrabold text-emerald-900 tabular-nums">
+                    {Math.round(zoomScale * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale((s) => Math.min(2.5, Number((s + 0.5).toFixed(1))))}
+                    disabled={zoomScale >= 2.5}
+                    className="p-1.5 rounded-lg hover:bg-white text-slate-700 disabled:opacity-40"
+                    title="Phóng lớn chi tiết 2K"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setZoomModal(null)}
+                  className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            <div className="max-h-[75vh] overflow-auto flex justify-center bg-slate-50 rounded-2xl p-4">
+            <div className="max-h-[80vh] overflow-auto flex justify-center items-start bg-slate-50 rounded-2xl p-4">
               <img
                 src={zoomModal.src}
-                alt={zoomModal.title || 'Phóng to'}
+                alt={zoomModal.title || 'Phóng to 2K'}
                 referrerPolicy="no-referrer"
-                className="max-h-[68vh] object-contain rounded-xl"
+                style={{
+                  width: zoomScale === 1 ? 'auto' : `${Math.round(zoomScale * 100)}%`,
+                  maxWidth: zoomScale === 1 ? '100%' : 'none',
+                  maxHeight: zoomScale === 1 ? '72vh' : 'none',
+                }}
+                className="object-contain rounded-xl shadow-sm bg-white transition-all"
               />
             </div>
           </div>

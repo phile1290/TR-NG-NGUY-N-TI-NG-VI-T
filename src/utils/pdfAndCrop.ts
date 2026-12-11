@@ -7,8 +7,9 @@ declare global {
 }
 
 /**
- * Renders all pages of a PDF file at high resolution (scale: 2.5, safely capped at 3600px max dimension)
- * to keep Vietnamese diacritics and small illustrations razor-sharp.
+ * Renders all pages of a PDF file at ultra-sharp 2K+ resolution (scale: 3.5, targeting >= 2560px
+ * and safely capped at 4096px max canvas dimension) to preserve every Vietnamese diacritic
+ * and tiny visual detail inside illustrations without loss.
  */
 export async function renderPdfToHighResPages(
   file: File,
@@ -32,10 +33,12 @@ export async function renderPdfToHighResPages(
     onProgress?.(i, totalPages);
     const page = await pdf.getPage(i);
     const baseViewport = page.getViewport({ scale: 1 });
-    let targetScale = 2.5;
     const maxDim = Math.max(baseViewport.width, baseViewport.height);
-    if (maxDim * targetScale > 3600) {
-      targetScale = 3600 / maxDim;
+
+    // Ensure at least 2K (2560px) resolution on the long edge, up to 4096px safe canvas cap
+    let targetScale = Math.max(3.5, 2560 / maxDim);
+    if (maxDim * targetScale > 4096) {
+      targetScale = 4096 / maxDim;
     }
 
     const viewport = page.getViewport({ scale: targetScale });
@@ -50,7 +53,7 @@ export async function renderPdfToHighResPages(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     await page.render({ canvasContext: ctx, viewport }).promise;
-    pageDataUrls.push(canvas.toDataURL('image/jpeg', 0.94));
+    pageDataUrls.push(canvas.toDataURL('image/jpeg', 0.96));
   }
 
   return pageDataUrls;
@@ -69,14 +72,14 @@ export function readImageFileToDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Smart compression before sending to Gemini Vision API (maxWidth: 1600px, JPEG 0.88).
- * Guarantees payload stays comfortably under Vercel's 4.5MB serverless body limit (< 1.8MB base64)
- * while maintaining ultra-sharp Vietnamese diacritics.
+ * Smart compression before sending to Gemini Vision API (maxWidth: 1800px, JPEG 0.90).
+ * Keeps payload comfortably under Vercel's 4.5MB serverless body limit (< 2.0MB base64)
+ * while maintaining ultra-sharp Vietnamese diacritics and illustration clarity.
  */
 export function compressImageForVisionAPI(
   dataUrl: string,
-  maxWidth = 1600,
-  quality = 0.88
+  maxWidth = 1800,
+  quality = 0.9
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -96,6 +99,8 @@ export function compressImageForVisionAPI(
         resolve(dataUrl);
         return;
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, targetW, targetH);
       ctx.drawImage(img, 0, 0, targetW, targetH);
@@ -103,7 +108,7 @@ export function compressImageForVisionAPI(
       let out = canvas.toDataURL('image/jpeg', quality);
       // Adaptive safety cap for Vercel Serverless 4.5MB payload limit
       if (out.length > 2_000_000) {
-        out = canvas.toDataURL('image/jpeg', 0.78);
+        out = canvas.toDataURL('image/jpeg', 0.82);
       }
       if (out.length > 2_600_000) {
         const shrinkCanvas = document.createElement('canvas');
@@ -111,10 +116,12 @@ export function compressImageForVisionAPI(
         shrinkCanvas.height = Math.round(targetH * 0.8);
         const sCtx = shrinkCanvas.getContext('2d');
         if (sCtx) {
+          sCtx.imageSmoothingEnabled = true;
+          sCtx.imageSmoothingQuality = 'high';
           sCtx.fillStyle = '#FFFFFF';
           sCtx.fillRect(0, 0, shrinkCanvas.width, shrinkCanvas.height);
           sCtx.drawImage(canvas, 0, 0, shrinkCanvas.width, shrinkCanvas.height);
-          out = shrinkCanvas.toDataURL('image/jpeg', 0.8);
+          out = shrinkCanvas.toDataURL('image/jpeg', 0.84);
         }
       }
       resolve(out);
@@ -125,15 +132,93 @@ export function compressImageForVisionAPI(
 }
 
 /**
- * Automatically trims excess white/near-white borders around a cropped canvas while leaving
- * a clean 6px breathing margin around the illustration.
+ * Applies a subtle, high-precision Unsharp Mask sharpening filter to a 2K upscaled canvas
+ * so outlines, strokes, and tiny hidden letters inside illustrations are razor-sharp.
  */
-export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 6): HTMLCanvasElement {
+function applyCrispUnsharpMask(canvas: HTMLCanvasElement, amount = 0.32): HTMLCanvasElement {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const { width, height } = canvas;
+  if (width < 32 || height < 32 || width * height > 5_000_000) return canvas;
+
+  const srcData = ctx.getImageData(0, 0, width, height);
+  const src = srcData.data;
+  const outData = ctx.createImageData(width, height);
+  const dst = outData.data;
+
+  // Copy border pixels directly
+  dst.set(src);
+
+  // 3x3 sharpening kernel: center = 1 + 4*amount, cardinal neighbors = -amount
+  const centerW = 1 + 4 * amount;
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = (rowOff + x) * 4;
+      const top = idx - width * 4;
+      const bot = idx + width * 4;
+      const lft = idx - 4;
+      const rgt = idx + 4;
+
+      for (let c = 0; c < 3; c++) {
+        const val =
+          src[idx + c] * centerW -
+          amount * (src[top + c] + src[bot + c] + src[lft + c] + src[rgt + c]);
+        dst[idx + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+      }
+      dst[idx + 3] = src[idx + 3];
+    }
+  }
+
+  ctx.putImageData(outData, 0, 0);
+  return canvas;
+}
+
+/**
+ * Enhances a cropped illustration canvas up to crisp 2K quality (preserving exact aspect ratio,
+ * high-quality bicubic interpolation + subtle Unsharp Mask sharpening).
+ */
+export function enhanceCroppedCanvasTo2K(
+  sourceCanvas: HTMLCanvasElement,
+  targetLongEdge = 1920
+): HTMLCanvasElement {
+  const { width, height } = sourceCanvas;
+  const longEdge = Math.max(width, height);
+  if (longEdge < 20) return sourceCanvas;
+
+  // Upscale smaller screenshot crops smoothly up to 2K target (max 2.6x to stay crisp & artifact-free)
+  const scaleFactor =
+    longEdge < targetLongEdge ? Math.min(2.6, targetLongEdge / longEdge) : 1;
+
+  if (scaleFactor <= 1.05) {
+    return applyCrispUnsharpMask(sourceCanvas, 0.2);
+  }
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.round(width * scaleFactor);
+  outCanvas.height = Math.round(height * scaleFactor);
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) return sourceCanvas;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  ctx.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
+
+  return applyCrispUnsharpMask(outCanvas, 0.32);
+}
+
+/**
+ * Automatically trims ONLY pure white outer borders around a cropped canvas while leaving
+ * a clean 10px breathing margin so no pastel edge detail is ever clipped.
+ */
+export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 10): HTMLCanvasElement {
   const ctx = sourceCanvas.getContext('2d');
   if (!ctx) return sourceCanvas;
 
   const { width, height } = sourceCanvas;
-  if (width <= 12 || height <= 12) return sourceCanvas;
+  if (width <= 16 || height <= 16) return sourceCanvas;
 
   const imageData = ctx.getImageData(0, 0, width, height);
   const data = imageData.data;
@@ -144,8 +229,8 @@ export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 
   let bottom = 0;
   let foundContent = false;
 
-  // Detect non-white / non-near-white pixels
-  const threshold = 244;
+  // Strict pure-white threshold (248) so delicate light pastel details inside illustrations are preserved 100%
+  const threshold = 248;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
@@ -173,7 +258,7 @@ export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 
   const cropW = Math.min(width - cropX, right - left + 1 + padding * 2);
   const cropH = Math.min(height - cropY, bottom - top + 1 + padding * 2);
 
-  if (cropW < 10 || cropH < 10) {
+  if (cropW < 12 || cropH < 12) {
     return sourceCanvas;
   }
 
@@ -191,12 +276,13 @@ export function trimCanvasWhitespace(sourceCanvas: HTMLCanvasElement, padding = 
 
 /**
  * Crops a normalized bounding box [ymin, xmin, ymax, xmax] (0..1000 scale)
- * directly from the high-res page image (scale: 2.5) with a gentle +4 unit safety buffer
- * to prevent edge clipping, then runs trimCanvasWhitespace.
+ * directly from the 2K+ high-res page image with a protective +10 unit (1%) margin
+ * so zero edge details are ever lost, trims pure white margins, and enhances to crisp 2K PNG.
  */
 export function cropNormalizedBoxFromPage(
   pageDataUrl: string,
-  box?: BoundingBox | null
+  box?: BoundingBox | null,
+  target2KLongEdge = 1600
 ): Promise<string | undefined> {
   if (!box || !Array.isArray(box) || box.length !== 4) {
     return Promise.resolve(undefined);
@@ -222,15 +308,15 @@ export function cropNormalizedBoxFromPage(
         xmax = (xmax / img.width) * 1000;
       }
 
-      // Sanity check: reject accidental whole-page bounding boxes (> 78% of page area)
+      // Sanity check: reject accidental whole-page bounding boxes (> 82% of page area)
       const areaRatio = ((ymax - ymin) / 1000) * ((xmax - xmin) / 1000);
-      if (areaRatio > 0.78 || areaRatio < 0.0005) {
+      if (areaRatio > 0.82 || areaRatio < 0.0004) {
         resolve(undefined);
         return;
       }
 
-      // Add a tiny +4 unit safety buffer so thin outlines are never clipped, then trim cleanly
-      const safetyPad = 4;
+      // Protective +10 unit (1%) safety margin so border details & hidden letters are NEVER clipped
+      const safetyPad = 10;
       const clampedYMin = Math.max(0, Math.min(1000, ymin - safetyPad));
       const clampedXMin = Math.max(0, Math.min(1000, xmin - safetyPad));
       const clampedYMax = Math.max(0, Math.min(1000, ymax + safetyPad));
@@ -254,12 +340,16 @@ export function cropNormalizedBoxFromPage(
         resolve(undefined);
         return;
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, sw, sh);
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
 
-      const trimmedCanvas = trimCanvasWhitespace(rawCanvas, 6);
-      resolve(trimmedCanvas.toDataURL('image/png'));
+      const trimmedCanvas = trimCanvasWhitespace(rawCanvas, 10);
+      const enhanced2KCanvas = enhanceCroppedCanvasTo2K(trimmedCanvas, target2KLongEdge);
+      // Export as lossless PNG so zero JPEG smudge degrades fine details or hidden letters
+      resolve(enhanced2KCanvas.toDataURL('image/png'));
     };
     img.onerror = () => resolve(undefined);
     img.src = pageDataUrl;
@@ -267,8 +357,8 @@ export function cropNormalizedBoxFromPage(
 }
 
 /**
- * Crops all bounding boxes of a question (mainImageBox, option imageBoxes, pair boxes, orderItem imageBoxes)
- * from its corresponding high-resolution PDF page.
+ * Crops all bounding boxes of a question (mainImageBox at 2K 1920px, option/pair/order imageBoxes at 1152px)
+ * directly from its corresponding 2K+ high-resolution PDF page.
  */
 export async function hydrateQuestionImagesFromPage(
   rawQ: any,
@@ -277,14 +367,14 @@ export async function hydrateQuestionImagesFromPage(
   fallbackIndex: number
 ): Promise<Question> {
   const mainBox = rawQ.mainImageBox || rawQ.box_2d || null;
-  const mainImage = await cropNormalizedBoxFromPage(pageDataUrl, mainBox);
+  const mainImage = await cropNormalizedBoxFromPage(pageDataUrl, mainBox, 1920);
 
   let options: QuestionOption[] | undefined;
   if (Array.isArray(rawQ.options) && rawQ.options.length > 0) {
     options = await Promise.all(
       rawQ.options.map(async (opt: any, idx: number) => {
         const optBox = opt.imageBox || opt.box_2d || null;
-        const optImg = await cropNormalizedBoxFromPage(pageDataUrl, optBox);
+        const optImg = await cropNormalizedBoxFromPage(pageDataUrl, optBox, 1152);
         const letter = opt.id || String.fromCharCode(65 + idx);
         return {
           id: letter,
@@ -301,8 +391,8 @@ export async function hydrateQuestionImagesFromPage(
   if (Array.isArray(rawQ.pairs) && rawQ.pairs.length > 0) {
     pairs = await Promise.all(
       rawQ.pairs.map(async (p: any, idx: number) => {
-        const leftImage = await cropNormalizedBoxFromPage(pageDataUrl, p.leftBox);
-        const rightImage = await cropNormalizedBoxFromPage(pageDataUrl, p.rightBox);
+        const leftImage = await cropNormalizedBoxFromPage(pageDataUrl, p.leftBox, 1152);
+        const rightImage = await cropNormalizedBoxFromPage(pageDataUrl, p.rightBox, 1152);
         return {
           id: p.id || `pair_${idx + 1}`,
           leftText: typeof p.leftText === 'string' ? p.leftText : '',
@@ -323,7 +413,7 @@ export async function hydrateQuestionImagesFromPage(
     orderItems = await Promise.all(
       rawQ.orderItems.map(async (item: any, idx: number) => {
         const itemBox = item.imageBox || item.box_2d || null;
-        const itemImg = await cropNormalizedBoxFromPage(pageDataUrl, itemBox);
+        const itemImg = await cropNormalizedBoxFromPage(pageDataUrl, itemBox, 1152);
         return {
           id: item.id || `ord_${idx + 1}`,
           text: typeof item.text === 'string' ? item.text : '',

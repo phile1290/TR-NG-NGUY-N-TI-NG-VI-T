@@ -9,6 +9,8 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -17,6 +19,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { ExamSet, OrderItem, Question, UserAnswersMap, UserAnswerValue } from '../types';
+import { enterBrowserFullscreen, exitBrowserFullscreen, isBrowserFullscreen } from '../utils/fullscreen';
 import { soundFX, speakVietnameseQuestion, stopSpeakingVietnamese } from '../utils/soundAndSpeech';
 
 interface ExamRoomViewProps {
@@ -76,6 +79,29 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
   const [showTimer, setShowTimer] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isBrowserFullscreen());
+
+  useEffect(() => {
+    const syncFs = () => setIsFullscreen(isBrowserFullscreen());
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    document.addEventListener('mozfullscreenchange', syncFs);
+    document.addEventListener('MSFullscreenChange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+      document.removeEventListener('mozfullscreenchange', syncFs);
+      document.removeEventListener('MSFullscreenChange', syncFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = () => {
+    if (isBrowserFullscreen()) {
+      exitBrowserFullscreen();
+    } else {
+      enterBrowserFullscreen();
+    }
+  };
 
   // Exam timer state
   const totalDurationSeconds = (exam.durationMinutes || 30) * 60;
@@ -350,7 +376,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-5">
+    <div className="min-h-screen w-full max-w-[1600px] mx-auto px-4 sm:px-8 py-4 sm:py-6 space-y-5">
       {/* Top Game HUD & Psychological Support Toolbar */}
       <div className="bg-white rounded-3xl border-2 border-emerald-200/90 shadow-sm p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -427,6 +453,25 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
               title={soundEnabled ? 'Tắt âm thanh tương tác' : 'Bật âm thanh tương tác'}
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-700" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+            </button>
+
+            {/* 5. Toàn màn hình */}
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className={`px-3 py-2 rounded-2xl font-display font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap border-2 ${
+                isFullscreen
+                  ? 'bg-emerald-50 text-emerald-900 border-emerald-500'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+              }`}
+              title={isFullscreen ? 'Thoát chế độ toàn màn hình' : 'Hiển thị trò chơi toàn màn hình'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4 text-emerald-700" />
+              ) : (
+                <Maximize2 className="w-4 h-4 text-emerald-700" />
+              )}
+              <span>{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
             </button>
           </div>
         </div>
@@ -519,22 +564,22 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
               )}
             </div>
 
-            {/* Main Question Illustration (Click to Zoom) */}
+            {/* Main Question Illustration (Crisp 2K - Click to Zoom) */}
             {currentQ.mainImage && (
-              <div className="bg-[#FFFDF7] border-2 border-emerald-100 rounded-3xl p-4 flex flex-col items-center gap-2">
+              <div className="bg-[#FFFDF7] border-2 border-emerald-100 rounded-3xl p-4 sm:p-5 flex flex-col items-center gap-2">
                 <div
-                  onClick={() => onZoomImage(currentQ.mainImage!, `Hình minh họa Câu ${currentIdx + 1}`)}
-                  className="relative group cursor-zoom-in"
+                  onClick={() => onZoomImage(currentQ.mainImage!, `Hình minh họa Câu ${currentIdx + 1} (Chất lượng 2K)`)}
+                  className="relative group cursor-zoom-in w-full flex justify-center"
                 >
                   <img
                     src={currentQ.mainImage}
                     alt={`Minh họa câu ${currentIdx + 1}`}
                     referrerPolicy="no-referrer"
-                    className="max-h-64 sm:max-h-72 object-contain rounded-2xl shadow-xs transition-transform group-hover:scale-[1.01]"
+                    className="max-h-[380px] sm:max-h-[460px] w-auto max-w-full object-contain rounded-2xl shadow-sm bg-white p-1.5 border border-slate-100 transition-transform group-hover:scale-[1.01]"
                   />
-                  <span className="absolute bottom-2 right-2 bg-slate-900/75 text-white text-xs font-bold px-2.5 py-1 rounded-xl flex items-center gap-1 opacity-85 group-hover:opacity-100">
+                  <span className="absolute bottom-3 right-3 bg-slate-900/80 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 opacity-90 group-hover:opacity-100 shadow-sm">
                     <ZoomIn className="w-3.5 h-3.5" />
-                    <span>Phóng to</span>
+                    <span>Phóng to 2K</span>
                   </span>
                 </div>
               </div>
@@ -600,7 +645,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
                               src={opt.image}
                               alt={`Phương án ${opt.id}`}
                               referrerPolicy="no-referrer"
-                              className="max-h-36 object-contain rounded-xl"
+                              className="max-h-44 sm:max-h-48 object-contain rounded-xl"
                             />
                             <button
                               type="button"
@@ -791,7 +836,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
                                       e.stopPropagation();
                                       onZoomImage(p.leftImage!, `Cột trái #${idx + 1}`);
                                     }}
-                                    className="h-20 w-24 object-contain rounded-xl bg-white border border-slate-100 p-1"
+                                    className="h-24 w-28 sm:h-28 sm:w-32 object-contain rounded-xl bg-white border border-slate-100 p-1"
                                   />
                                 )}
                                 {/* Rule 3: Never show leftLabel if leftText is empty */}
@@ -847,7 +892,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
                                       e.stopPropagation();
                                       onZoomImage(rightP.rightImage!, 'Hình cột phải');
                                     }}
-                                    className="h-20 w-24 object-contain rounded-xl bg-white border border-slate-100 p-1"
+                                    className="h-24 w-28 sm:h-28 sm:w-32 object-contain rounded-xl bg-white border border-slate-100 p-1"
                                   />
                                 )}
                                 {rightP.rightText && (
@@ -932,7 +977,7 @@ export const ExamRoomView: React.FC<ExamRoomViewProps> = ({
                               alt={`Thẻ thứ ${idx + 1}`}
                               referrerPolicy="no-referrer"
                               onClick={() => onZoomImage(item.image!, `Thẻ vị trí ${idx + 1}`)}
-                              className="h-24 w-28 object-contain rounded-2xl bg-amber-50/40 border border-amber-200/80 p-1.5 cursor-zoom-in"
+                              className="h-28 w-32 object-contain rounded-2xl bg-amber-50/40 border border-amber-200/80 p-1.5 cursor-zoom-in"
                             />
                           )}
 
