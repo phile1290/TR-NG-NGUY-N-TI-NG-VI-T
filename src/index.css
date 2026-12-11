@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Baloo 2', cursive, sans-serif;
+    --font-body: 'Nunito', sans-serif;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #FFFDF5;
+    background-image:
+      radial-gradient(at 15% 10%, rgba(16, 185, 129, 0.06) 0px, transparent 45%),
+      radial-gradient(at 85% 15%, rgba(245, 158, 11, 0.08) 0px, transparent 45%),
+      radial-gradient(at 50% 90%, rgba(16, 185, 129, 0.05) 0px, transparent 50%);
+    color: #1e293b;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-display {
+  font-family: 'Baloo 2', cursive, sans-serif;
+}
+
+.font-body {
+  font-family: 'Nunito', sans-serif;
+}
+
+/* 3D Tactile Game Buttons */
+.btn-3d-emerald {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  box-shadow: 0 4px 0 #047857, 0 6px 14px rgba(4, 120, 87, 0.22);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-3d-emerald:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #047857, 0 8px 18px rgba(4, 120, 87, 0.28);
+}
+.btn-3d-emerald:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #047857, 0 2px 6px rgba(4, 120, 87, 0.2);
+}
+
+.btn-3d-amber {
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
+  box-shadow: 0 4px 0 #b45309, 0 6px 14px rgba(180, 83, 9, 0.22);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-3d-amber:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #b45309, 0 8px 18px rgba(180, 83, 9, 0.28);
+}
+.btn-3d-amber:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #b45309, 0 2px 6px rgba(180, 83, 9, 0.2);
+}
+
+.btn-3d-rose {
+  background: linear-gradient(180deg, #f43f5e 0%, #e11d48 100%);
+  box-shadow: 0 4px 0 #9f1239, 0 6px 14px rgba(225, 29, 72, 0.22);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-3d-rose:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #9f1239, 0 8px 18px rgba(225, 29, 72, 0.28);
+}
+.btn-3d-rose:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #9f1239, 0 2px 6px rgba(225, 29, 72, 0.2);
+}
+
+.btn-3d-white {
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  box-shadow: 0 4px 0 #cbd5e1, 0 4px 10px rgba(15, 23, 42, 0.05);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms ease;
+}
+.btn-3d-white:hover:not(:disabled) {
+  border-color: #10b981;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #10b981, 0 6px 14px rgba(16, 185, 129, 0.14);
+}
+.btn-3d-white:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #94a3b8;
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.01) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop {
+  animation: popIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: scale(1) rotate(-1deg);
+  }
+  50% {
+    transform: scale(1.08, 0.94) rotate(2deg);
+  }
+}
+
+.animate-flame {
+  animation: flameFlicker 1.2s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+@keyframes flameBlow {
+  0%, 100% {
+    transform: scale(0.85, 1.15) skewX(-18deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(0.7, 1.25) skewX(-28deg);
+    opacity: 0.65;
+  }
+}
+
+.animate-flame-blow {
+  animation: flameBlow 0.45s ease-in-out infinite;
+  transform-origin: bottom center;
+}

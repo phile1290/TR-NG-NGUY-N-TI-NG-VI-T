@@ -1,0 +1,6 @@
+{
+  "name": "Trạng Nguyên AI Studio — Trò Chơi Luyện Thi Tiếng Việt Từ PDF",
+  "description": "Ứng dụng số hóa đề thi PDF và ảnh chụp thành trò chơi luyện thi Trạng Nguyên Tiếng Việt chuẩn 100% với 8 dạng bài tương tác và công cụ rèn sự tập trung cho học sinh tiểu học.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
