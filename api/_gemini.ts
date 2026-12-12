@@ -18,12 +18,36 @@ export function createGeminiClient(apiKey: string): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    // Preview models like gemini-3-flash-preview are served on the v1beta endpoint
+    // (SDK v2 defaults to v1, which returns 404 NOT_FOUND for preview models).
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+function extractReadableGeminiError(err: any): { status?: number; message: string; raw: string } {
+  const raw = String(err?.message || err || '').trim();
+  let status: number | undefined = typeof err?.status === 'number' ? err.status : undefined;
+  let message = raw;
+
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.error) {
+        if (typeof parsed.error.code === 'number') status = parsed.error.code;
+        if (typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+          message = parsed.error.message.trim();
+        }
+      }
+    } catch {
+      // Keep raw fallback
+    }
+  }
+  return { status, message, raw };
 }
 
 export async function callGeminiWithRetry(params: {
@@ -53,25 +77,32 @@ export async function callGeminiWithRetry(params: {
       return { text: response.text ?? '', modelUsed: GEMINI_MODEL };
     } catch (err: any) {
       lastError = err;
-      const errMsg = String(err?.message || err || '');
-      const status = err?.status || err?.code;
+      const { status, message, raw } = extractReadableGeminiError(err);
+      const combined = `${message} ${raw}`;
 
       // Invalid API key or forbidden -> stop immediately
       if (
         status === 401 ||
         status === 403 ||
-        errMsg.includes('API_KEY_INVALID') ||
-        errMsg.includes('PERMISSION_DENIED')
+        /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(combined)
       ) {
         throw new Error(
           'Gemini API Key không hợp lệ hoặc chưa có quyền truy cập. Vui lòng kiểm tra lại trong phần Cài đặt (⚙️).'
         );
       }
 
-      // Rate limit / Quota (429): if daily quota is exhausted stop early; if temporary RPM limit, wait briefly and retry once
-      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('quota')) {
+      // Model not found (404) or bad request (400) -> stop immediately and surface exact reason
+      if (status === 404 || /NOT_FOUND/i.test(combined)) {
+        throw new Error(`Không tìm thấy model ${GEMINI_MODEL}: ${message}`);
+      }
+      if (status === 400 && !/API_KEY/i.test(combined)) {
+        throw new Error(`Yêu cầu gửi tới ${GEMINI_MODEL} chưa hợp lệ: ${message}`);
+      }
+
+      // Rate limit / Quota (429): if daily quota is exhausted stop early; if temporary RPM limit, wait briefly and retry
+      if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(combined)) {
         sawQuotaError = true;
-        const isDailyLimit = /PerDay|daily|day/i.test(errMsg);
+        const isDailyLimit = /PerDay|daily|day/i.test(combined);
         if (!isDailyLimit && attempt < 2) {
           const waitMs = (attempt + 1) * 2500 + Math.floor(Math.random() * 400);
           await new Promise((r) => setTimeout(r, waitMs));
@@ -80,9 +111,9 @@ export async function callGeminiWithRetry(params: {
         break;
       }
 
-      // Transient network / 5xx error -> exponential backoff retry
+      // Transient network / 503 overload error -> exponential backoff retry
       if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, (attempt + 1) * 1000 + Math.floor(Math.random() * 300)));
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1200 + Math.floor(Math.random() * 300)));
       }
     }
   }
@@ -93,9 +124,10 @@ export async function callGeminiWithRetry(params: {
     );
   }
 
+  const parsedLast = extractReadableGeminiError(lastError);
   throw new Error(
-    typeof lastError?.message === 'string' && !lastError.message.startsWith('{')
-      ? lastError.message
+    parsedLast.message && !parsedLast.message.startsWith('{')
+      ? `Lỗi kết nối ${GEMINI_MODEL}: ${parsedLast.message}`
       : `Không thể kết nối tới model ${GEMINI_MODEL} lúc này. Vui lòng thử lại sau giây lát hoặc kiểm tra API Key trong Cài đặt (⚙️).`
   );
 }
